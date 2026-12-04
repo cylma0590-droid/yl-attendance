@@ -115,6 +115,18 @@
   .badge-blue { background: #dbeafe; color: #1d4ed8; }
   .alert-card-purple { border-left: 4px solid #7e22ce; background: #fff; }
   .alert-card-blue { border-left: 4px solid var(--primary); background: #fff; }
+  .alert-card-red { border-left: 4px solid var(--danger); background: #fff; }
+  .alert-card-yellow { border-left: 4px solid var(--warn); background: #fff; }
+  .alert-card-gray { border-left: 4px solid #64748b; background: #fff; }
+
+  .summary-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center;
+  }
+  .summary-box {
+    background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 10px 6px;
+  }
+  .summary-box .s-lbl { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .summary-box .s-val { font-size: 19px; font-weight: 800; margin-top: 2px; }
 
   .carry-box {
     margin-top: 8px; padding: 8px 10px; border-radius: 8px;
@@ -128,6 +140,38 @@
     background: #fff; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
   }
   .date-bar input[type="date"] { flex: 1; padding: 7px 10px; font-size: 14px; }
+
+  /* 캘린더 동기화 결과 패널 */
+  .cal-report {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px; margin-bottom: 12px;
+  }
+  .cal-warn-item {
+    background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 8px 10px;
+    margin-top: 6px; font-size: 12px; line-height: 1.45;
+  }
+  .cal-abs-item {
+    background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 8px 10px;
+    margin-top: 6px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+
+  /* 강사 원클릭 정산 칩 */
+  .teacher-chips {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px;
+  }
+  .t-chip {
+    border: 1px solid #cbd5e1; background: #fff; border-radius: 10px; padding: 10px 10px;
+    text-align: left; cursor: pointer; transition: 0.12s;
+  }
+  .t-chip.active {
+    border-color: var(--primary); background: #eff6ff; box-shadow: 0 0 0 1px rgba(37,99,235,0.25);
+  }
+  .t-chip-name { font-size: 14px; font-weight: 700; color: var(--text); }
+  .t-chip-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+  .month-bar {
+    display: flex; gap: 6px; align-items: center; margin-bottom: 8px;
+  }
+  .month-bar input[type="month"] { flex: 1; padding: 8px 10px; font-size: 14px; font-weight: 700; }
 
   /* 출석 체크 버튼 그룹 */
   .att-grid-main { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 10px; }
@@ -145,14 +189,12 @@
 
   .stu-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .stu-name { font-size: 16px; font-weight: 700; color: var(--text); }
-  .stu-meta { font-size: 12px; color: var(--muted); margin-top: 2px; font-weight: 400; }
+  .stu-meta { font-size: 12px; color: var(--muted); margin-top: 2px; font-weight: 400; line-height: 1.4; }
 
   .section-title {
     font-size: 14px; font-weight: 700; margin: 16px 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
-  .section-title-left { display: flex; align-items: center; gap: 6px; }
-  .alert-card-red { border-left: 4px solid var(--danger); background: #fff; }
-  .alert-card-yellow { border-left: 4px solid var(--warn); background: #fff; }
+  .section-title-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 
   /* 배정 완료 리스트 & 미배정 추가 리스트 */
@@ -199,6 +241,7 @@
     padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px;
   }
   .quick-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+  .quick-settle-btns { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
   .days-wrap { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .day-chip {
     padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; font-size: 13px;
@@ -226,6 +269,7 @@
     background: #f8fafc; border: 1px solid var(--border);
     font-size: 12px; color: #334155; line-height: 1.5; display: none;
   }
+  details summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -301,23 +345,23 @@
       <button id="tab-staff" class="nav-tab" onclick="switchAdminTab('staff')">⚙️ 설정</button>
     </div>
 
-    <!-- 탭 1: 결제·미납 알림 -->
+    <!-- 탭 1: 미납 현황 (날짜 무관 전체 산정 · 노션 미납현황 DB 자동 대조) -->
     <div id="admin-alerts">
-      <div class="date-bar">
-        <span style="font-weight:700; font-size:13px;">확인할 수업일</span>
-        <input type="date" id="a-alert-date" onchange="reloadWithDate(this.value)">
-        <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
-      </div>
       <div id="a-alert-content"></div>
     </div>
 
-    <!-- 탭 2: 수업 배정 (상단: 배정 완료 즉시 X 취소 / 하단: 미배정 학생 추가 전용) -->
+    <!-- 탭 2: 수업 배정 (구글 캘린더 자동 배정 + 배정 완료 즉시 X 취소 + 미배정 추가) -->
     <div id="admin-schedule" style="display:none;">
       <div class="date-bar">
         <span style="font-weight:700; font-size:13px;">배정할 날짜</span>
         <input type="date" id="a-sched-date" onchange="reloadWithDate(this.value)">
         <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
       </div>
+
+      <button class="btn btn-primary" style="margin-bottom:10px; background:#0f172a;" onclick="runCalendarAutoSchedule()">
+        📆 구글 캘린더에서 이 날짜 수업 자동 배정
+      </button>
+      <div id="cal-sync-report"></div>
 
       <div style="display:flex; gap:6px; margin-bottom:10px;">
         <input id="sched-search" placeholder="학생 이름 검색..." oninput="renderScheduleList()" style="padding:8px 10px; font-size:13px;">
@@ -370,7 +414,7 @@
     <!-- 탭 4: 전체 학생 & 출석부 -->
     <div id="admin-students" style="display:none;">
       <div style="display:flex; gap:6px; margin-bottom:10px;">
-        <input id="stu-search" placeholder="학생 이름 / 강사 검색..." oninput="renderStudentList()" style="flex:1; padding:8px 10px; font-size:13px;">
+        <input id="stu-search" placeholder="학생 이름 / 강사 / 과정 검색..." oninput="renderStudentList()" style="flex:1; padding:8px 10px; font-size:13px;">
         <select id="stu-status-filter" onchange="renderStudentList()" style="width:108px; padding:8px 6px; font-size:13px;">
           <option value="활성">재원·예정</option>
           <option value="재원">재원생만</option>
@@ -383,38 +427,59 @@
       <div id="a-stu-list"></div>
     </div>
 
-    <!-- 탭 5: 강사 정산 -->
+    <!-- 탭 5: 강사 정산 (기준일 원클릭 집계: 말일=수납횟수 / 지정일=수업횟수) -->
     <div id="admin-settle" style="display:none;">
       <div class="card">
-        <div style="font-weight:700; margin-bottom:10px;">💰 강사별 수업 정산 조회</div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
-          <div>
-            <label style="margin-top:0;">정산 시작일</label>
-            <input type="date" id="settle-start" style="padding:8px 10px; font-size:13px;">
-          </div>
-          <div>
-            <label style="margin-top:0;">정산 종료일</label>
-            <input type="date" id="settle-end" style="padding:8px 10px; font-size:13px;">
-          </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <div style="font-weight:700;">💰 강사별 정산 원클릭 조회</div>
+          <span class="badge badge-gray" style="font-weight:600;">말일=수납 · 지정일=수업</span>
         </div>
-        <div style="display:flex; gap:6px; margin-bottom:10px;">
-          <select id="settle-teacher" style="flex:1; padding:8px 10px; font-size:13px;"></select>
-          <button class="btn btn-outline btn-sm" type="button" onclick="applyOneMonthRange()">+1개월 맞춤</button>
+
+        <div class="month-bar">
+          <button class="btn btn-outline btn-sm" type="button" onclick="shiftSettleMonth(-1)">◀</button>
+          <input type="month" id="settle-month" onchange="onSettleMonthChanged()">
+          <button class="btn btn-outline btn-sm" type="button" onclick="shiftSettleMonth(1)">▶</button>
         </div>
-        <button class="btn btn-ok" style="width:100%;" type="button" onclick="loadSettlement()">🔍 정산 내역 조회</button>
+
+        <div style="font-size:12px; color:var(--muted);">
+          강사를 누르면 <b>[⚙️ 설정]</b>에 저장된 정산기준일에 맞춰 기간과 방식이 자동 조회됩니다.
+        </div>
+        <div id="settle-teacher-chips" class="teacher-chips"></div>
+
+        <details style="margin-top:12px; border-top:1px solid var(--border); padding-top:10px;">
+          <summary>🔧 기간 · 집계 방식 직접 지정해서 조회하기</summary>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+            <div>
+              <label style="margin-top:0;">시작일</label>
+              <input type="date" id="settle-start" style="padding:8px 10px; font-size:13px;">
+            </div>
+            <div>
+              <label style="margin-top:0;">종료일</label>
+              <input type="date" id="settle-end" style="padding:8px 10px; font-size:13px;">
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; margin-bottom:10px;">
+            <select id="settle-teacher" style="padding:8px 10px; font-size:13px;"></select>
+            <select id="settle-mode" style="padding:8px 10px; font-size:13px;">
+              <option value="lessons">수업 횟수 기준 (출석부)</option>
+              <option value="tuition">수납 횟수 기준 (노션 수강료)</option>
+            </select>
+          </div>
+          <button class="btn btn-ok" style="width:100%;" type="button" onclick="loadSettlement()">🔍 직접 지정 조건으로 조회</button>
+        </details>
       </div>
 
       <div id="settle-result"></div>
     </div>
 
-    <!-- 탭 6: 설정 (노션 동기화 · 공휴일 · 강사 PIN) -->
+    <!-- 탭 6: 설정 (노션 동기화 · 공휴일 · 강사 PIN & 정산기준일) -->
     <div id="admin-staff" style="display:none;">
       <div class="card">
         <div style="font-weight:700; font-size:15px; margin-bottom:6px;">🔄 노션 즉시 동기화</div>
         <div style="font-size:12px; color:var(--muted); margin-bottom:10px; line-height:1.45;">
-          노션에서 신규 원생 등록, 퇴원월 입력, 수강료 수납, 환불·결제취소를 기록한 뒤 누르면 출석부에 즉시 반영됩니다.
+          원생 관리(신규생 캘린더 오후 1시 자동생성 포함), 입출금내역(수강료 충전·환불), 미납 현황 DB 대조 목록을 한 번에 동기화합니다.
         </div>
-        <button class="btn btn-primary" onclick="runNotionSync()">🔄 지금 노션 데이터 동기화</button>
+        <button class="btn btn-primary" onclick="runNotionSync()">🔄 지금 노션 전체 동기화</button>
         <div id="notion-sync-status" class="sync-result-box"></div>
       </div>
 
@@ -436,11 +501,11 @@
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin:18px 0 10px;">
-        <div style="font-weight:700; font-size:15px;">⚙️ 관리자 · 강사 PIN 관리</div>
+        <div style="font-weight:700; font-size:15px;">⚙️ 관리자 · 강사 PIN · 정산기준일 관리</div>
         <button class="btn btn-primary btn-sm" style="width:auto;" onclick="openAddStaffModal()">+ 강사·관리자 추가</button>
       </div>
       <div class="hint-box">
-        💡 노션과 연동 중이라면 강사 <b>이름</b>을 노션 <b>강사 목록 DB</b>와 똑같이 맞춰 주세요.
+        💡 강사 <b>이름</b>은 노션 <b>강사 목록 DB</b> 및 구글 캘린더(<code>수업_강사명</code>)와 동일하게 맞추고, <b>정산기준일</b>을 입력하면 정산 탭에서 1클릭 집계됩니다.
       </div>
       <div id="a-staff-list"></div>
     </div>
@@ -521,7 +586,7 @@
   </div>
 </div>
 
-<!-- 모달: 강사 / 관리자 추가 및 PIN 수정 -->
+<!-- 모달: 강사 / 관리자 추가 및 PIN · 정산기준일 수정 -->
 <div id="modal-staff" class="modal-bg" onclick="if(event.target===this) closeModal('modal-staff')">
   <div class="modal">
     <div class="modal-head">
@@ -530,7 +595,7 @@
     </div>
     <input type="hidden" id="ms-row">
     <label>구분</label>
-    <select id="ms-role">
+    <select id="ms-role" onchange="toggleStaffSettleField()">
       <option value="강사">강사</option>
       <option value="관리자">관리자</option>
     </select>
@@ -538,6 +603,18 @@
     <input id="ms-name" placeholder="예: 김선생 (또는 운영자)">
     <label>비밀번호 (PIN 4자리 숫자 권장)</label>
     <input id="ms-pin" type="text" inputmode="numeric" placeholder="예: 1234">
+    <div id="ms-settle-wrap">
+      <label>정산기준일 (매월) — <b>말일</b>=수납횟수 / <b>숫자</b>=전월 익일~당월 지정일 수업횟수</label>
+      <input id="ms-settle-day" type="text" placeholder="예: 말일 또는 5, 10, 15, 25">
+      <div class="quick-settle-btns">
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ms-settle-day').value='말일'">말일(수납)</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ms-settle-day').value='5'">5일</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ms-settle-day').value='10'">10일</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ms-settle-day').value='15'">15일</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ms-settle-day').value='20'">20일</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ms-settle-day').value='25'">25일</button>
+      </div>
+    </div>
     <label>비고 / 담당 과목 (선택)</label>
     <input id="ms-memo" placeholder="예: 보컬 / 댄스">
     <div style="margin-top:16px;">
@@ -612,8 +689,10 @@ let CURRENT_ATT_LIST = [];
 let EXTRA_TEACHER_IDS = new Set();
 let EXTRA_ADMIN_ATT_IDS = new Set();
 let CHARGE_TARGET_ID = null;
+let ACTIVE_SETTLE_TEACHER = '';
 let LAST_SETTLE_DATA = null;
 let LAST_NOTION_SYNC_HTML = '';
+let CAL_SYNC_RESULT = null;
 
 const DAYS_KOR = ['일', '월', '화', '수', '목', '금', '토'];
 const MAIN_STATUSES = [
@@ -633,6 +712,14 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+function round1(num) {
+  return Math.round((Number(num) || 0) * 10) / 10;
+}
+
+function compactName(s) {
+  return String(s || '').replace(/\s+/g, '').trim();
+}
+
 function showLoad(on, msg) {
   const el = document.getElementById('loader');
   el.textContent = msg || '불러오는 중...';
@@ -647,6 +734,7 @@ function toast(msg) {
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
 function getWeekdayKor(dateStr) {
+  if (!dateStr || dateStr.length < 10) return '';
   const [y, m, d] = dateStr.split('-').map(Number);
   return DAYS_KOR[new Date(y, m - 1, d).getDay()];
 }
@@ -699,7 +787,7 @@ function remainBadge(rem, status) {
     return `<span class="badge badge-orange">잔여 ${rem}회</span>`;
   }
   if (rem <= 0) return `<span class="badge badge-red">잔여 ${rem}회 (미납)</span>`;
-  if (rem <= 1.5) return `<span class="badge badge-yellow">잔여 ${rem}회 (임박)</span>`;
+  if (rem <= 1.5) return `<span class="badge badge-yellow">잔여 ${rem}회</span>`;
   return `<span class="badge badge-green">잔여 ${rem}회</span>`;
 }
 
@@ -707,6 +795,11 @@ function statusBadge(status) {
   if (status === '퇴원예정') return '<span class="badge badge-orange">퇴원예정</span>';
   if (status !== '재원') return `<span class="badge badge-gray">${esc(status)}</span>`;
   return '';
+}
+
+function fmtMD(dateStr) {
+  if (!dateStr || dateStr.length < 10) return '';
+  return `${dateStr.slice(5)}(${getWeekdayKor(dateStr)})`;
 }
 
 /* ================= 초기화 & 로그인 ================= */
@@ -759,8 +852,10 @@ function doLogout() {
   CURRENT_ATT_LIST = [];
   EXTRA_TEACHER_IDS = new Set();
   EXTRA_ADMIN_ATT_IDS = new Set();
+  ACTIVE_SETTLE_TEACHER = '';
   LAST_SETTLE_DATA = null;
   LAST_NOTION_SYNC_HTML = '';
+  CAL_SYNC_RESULT = null;
   document.getElementById('login-pin').value = '';
   document.getElementById('btn-hdr-notion').style.display = 'none';
   document.getElementById('view-app').style.display = 'none';
@@ -774,7 +869,11 @@ function fetchData(targetDate, silentFail) {
     .withSuccessHandler(res => {
       showLoad(false);
       localStorage.setItem('yl_att_auth', JSON.stringify(AUTH));
+      const prevDate = STATE ? STATE.targetDate : '';
       STATE = res;
+      if (prevDate && prevDate !== STATE.targetDate) {
+        CAL_SYNC_RESULT = null;
+      }
       SCHED_TO_ADD = new Set();
       ATT_SELECTED = new Set();
       EXTRA_TEACHER_IDS = new Set();
@@ -791,6 +890,7 @@ function fetchData(targetDate, silentFail) {
 
 function reloadWithDate(dateStr) {
   if (!dateStr) return;
+  CAL_SYNC_RESULT = null;
   fetchData(dateStr, false);
 }
 
@@ -799,11 +899,11 @@ function goTodayDate() {
   reloadWithDate(STATE.today);
 }
 
-/* ================= 노션 즉시 동기화 ================= */
+/* ================= 노션 전체 동기화 & 미납 DB 단독 새로고침 ================= */
 
 function runNotionSync() {
   if (!STATE || STATE.user.role !== 'admin') return;
-  showLoad(true, '🔄 노션 데이터 동기화 중... (약 3~10초)');
+  showLoad(true, '🔄 노션 전체 동기화 중... (원생·캘린더·수납·미납DB)');
   gasRun()
     .withSuccessHandler(res => {
       showLoad(false);
@@ -813,21 +913,25 @@ function runNotionSync() {
 
       const s = res.students || {};
       const c = res.charges || {};
+      const u = res.unpaid || {};
       const timeTxt = (res.syncedAt || '').slice(11, 16);
 
       LAST_NOTION_SYNC_HTML =
         `<b>✅ 최근 동기화: ${esc(res.syncedAt)}</b><br>` +
         `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명 (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})<br>` +
-        `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건`;
+        `• 신규생 캘린더 오후 1시 자동생성: ${s.calCreatedCount || 0}명<br>` +
+        `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건<br>` +
+        `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건`;
 
       renderApp();
-      toast('노션 동기화 완료!');
+      toast('노션 전체 동기화 완료!');
       alert(
-        `✅ 노션 동기화 완료 (${timeTxt})\n\n` +
+        `✅ 노션 전체 동기화 완료 (${timeTxt})\n\n` +
         `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명\n` +
         `  (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})\n` +
-        `• 수강료 충전: ${c.chargedCount || 0}건\n` +
-        `• 환불·취소 반영: ${c.refundCount || 0}건`
+        `• 신규생 캘린더 자동생성: ${s.calCreatedCount || 0}명\n` +
+        `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건\n` +
+        `• 노션 미납 현황 DB: ${u.count || 0}건`
       );
     })
     .withFailureHandler(err => {
@@ -835,6 +939,48 @@ function runNotionSync() {
       alert('노션 동기화 오류:\n' + (err.message || err));
     })
     .runNotionSyncFromApp(AUTH, STATE.targetDate);
+}
+
+function refreshNotionUnpaidOnly() {
+  if (!STATE || STATE.user.role !== 'admin') return;
+  showLoad(true, '🔄 노션 미납 현황 DB 대조 목록 불러오는 중...');
+  gasRun()
+    .withSuccessHandler(res => {
+      showLoad(false);
+      STATE = res.payload;
+      toast(`노션 미납 현황 동기화 완료 (미수납 ${res.count}건)`);
+      renderApp();
+    })
+    .withFailureHandler(err => {
+      showLoad(false);
+      alert('노션 미납 현황 동기화 오류:\n' + (err.message || err));
+    })
+    .syncNotionUnpaidOnly(AUTH, STATE.targetDate);
+}
+
+function registerToNotionUnpaid(sid, defaultDate, defaultHint) {
+  const stu = (STATE.students || []).find(s => s.id === sid);
+  if (!stu) return;
+  const dt = defaultDate || STATE.today;
+  const roundInput = prompt(
+    `[${stu.name}] 노션 미납 현황 DB에 등록합니다.\n수업일: ${dt}\n\n노션 [회차] 속성 값을 입력할 경우 적어주세요 (비우고 확인하면 수업일만 등록됩니다):`,
+    defaultHint || ''
+  );
+  if (roundInput === null) return;
+
+  showLoad(true, `[${stu.name}] 노션 미납 현황 DB 등록 중...`);
+  gasRun()
+    .withSuccessHandler(res => {
+      showLoad(false);
+      STATE = res.payload;
+      toast(res.message || '노션 미납 등록 완료!');
+      renderApp();
+    })
+    .withFailureHandler(err => {
+      showLoad(false);
+      alert('노션 등록 오류:\n' + (err.message || err));
+    })
+    .sendStudentToNotionUnpaid(AUTH, sid, dt, roundInput.trim(), STATE.targetDate);
 }
 
 /* ================= 화면 렌더링 ================= */
@@ -852,7 +998,6 @@ function renderApp() {
   document.getElementById('panel-admin').style.display = isAdmin ? 'block' : 'none';
 
   if (isAdmin) {
-    document.getElementById('a-alert-date').value = STATE.targetDate;
     document.getElementById('a-sched-date').value = STATE.targetDate;
     document.getElementById('a-att-date').value = STATE.targetDate;
 
@@ -872,6 +1017,7 @@ function renderApp() {
     }
 
     renderAdminAlerts();
+    renderCalendarSyncReport();
     renderScheduleList();
     renderAdminAttendance();
     renderStudentList();
@@ -1063,8 +1209,8 @@ function addExtraStudentToTeacherView() {
   renderTeacherPanel();
 }
 
-function markAttendance(studentId, status) {
-  const existingMemo = (STATE.dayRecords[studentId] && STATE.dayRecords[studentId].memo) || '';
+function markAttendance(studentId, status, presetMemo) {
+  const existingMemo = (STATE.dayRecords[studentId] && STATE.dayRecords[studentId].memo) || presetMemo || '';
   let memo = existingMemo;
   if (status.includes('결석') || status.includes('0.5') || status.includes('1.5') || status.includes('2회')) {
     const input = prompt(`[${status}] 간단한 사유/메모가 있다면 입력해 주세요 (없으면 바로 확인):`, existingMemo);
@@ -1121,24 +1267,131 @@ function addDaysStr(dateStr, days) {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
-/* --- 탭 1: 미납·결제 알림 --- */
+/* --- 탭 1: 미납 현황 (날짜 무관 전체 배정 산정 A안 + 노션 미납 DB 누락 대조) --- */
+
+function findNotionUnpaidMatch(stu, unpaidList) {
+  if (!unpaidList || !unpaidList.length) return null;
+  if (stu.notionId) {
+    const byId = unpaidList.find(u => u.notionStuId && u.notionStuId === stu.notionId);
+    if (byId) return byId;
+  }
+  const sComp = compactName(stu.name);
+  const sBase = compactName(normalizeBaseName(stu.name));
+  return unpaidList.find(u => {
+    const uComp = compactName(u.name);
+    return uComp && (uComp === sComp || uComp === sBase);
+  }) || null;
+}
 
 function renderAdminAlerts() {
   const active = STATE.students.filter(s => s.status === '재원');
-  const schedSet = new Set(STATE.scheduledIds);
-  const dt = STATE.targetDate;
-  const dow = getWeekdayKor(dt);
+  const pendingMap = STATE.pendingSchedulesByStu || {};
+  const unpaidList = STATE.notionUnpaidList || [];
+  const unpaidSyncedAt = STATE.notionUnpaidSyncedAt || '';
   const soonLimit = addDaysStr(STATE.today, 3);
 
   const carryMatches = getCarryoverMatches();
-  const overdue = active.filter(s => s.remaining <= 0).sort((a, b) => a.remaining - b.remaining);
-  const lastClass = active.filter(s => s.remaining > 0 && s.remaining <= 1.5 && schedSet.has(s.id))
-                          .sort((a, b) => a.remaining - b.remaining);
+
+  const overdue = [];
+  const lastClass = [];
+
+  active.forEach(s => {
+    const pendingDates = pendingMap[s.id] || [];
+    const schedCnt = pendingDates.length;
+    const projRem = round1(s.remaining - schedCnt);
+
+    // A안: 현재 이미 0회 이하이거나, 배정된 미래 수업까지 반영했을 때 -1회 이하(미납 진입)가 되는 학생
+    if (s.remaining <= 0 || (schedCnt > 0 && projRem <= -1)) {
+      overdue.push({ stu: s, pendingDates, projRem });
+    } else if (s.remaining > 0 && schedCnt > 0 && projRem <= 0.5) {
+      // 예정 배정 수업까지 반영했을 때 마지막 회차(잔여 0~0.5회, 또는 0.5잔여에 1회 배정)에 도달하는 학생
+      lastClass.push({ stu: s, pendingDates, projRem });
+    }
+  });
+
+  overdue.sort((a, b) => a.projRem - b.projRem || a.stu.name.localeCompare(b.stu.name, 'ko'));
+  lastClass.sort((a, b) => {
+    const da = a.pendingDates[0] || '9999-99-99';
+    const db = b.pendingDates[0] || '9999-99-99';
+    return da.localeCompare(db) || a.stu.name.localeCompare(b.stu.name, 'ko');
+  });
+
   const expiring = STATE.students
     .filter(s => (s.status === '재원' || s.status === '퇴원예정') && s.remaining > 0 && s.expiryDate && s.expiryDate <= soonLimit)
-    .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+    .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))
+    .map(s => ({ stu: s, pendingDates: pendingMap[s.id] || [] }));
 
-  let html = '';
+  // 중복 제외 전체 대상 학생 및 노션 미납 DB 매칭 대조
+  const uniqueAlertMap = new Map();
+  [...overdue, ...lastClass, ...expiring].forEach(item => {
+    if (!uniqueAlertMap.has(item.stu.id)) uniqueAlertMap.set(item.stu.id, item.stu);
+  });
+
+  const matchedNotionPageIds = new Set();
+  const notionMatchByStuId = {};
+  let missingInNotionCount = 0;
+
+  uniqueAlertMap.forEach((stu, sid) => {
+    const m = findNotionUnpaidMatch(stu, unpaidList);
+    if (m) {
+      notionMatchByStuId[sid] = m;
+      if (m.pageId) matchedNotionPageIds.add(m.pageId);
+    } else if (stu.status === '재원') {
+      missingInNotionCount++;
+    }
+  });
+
+  const notionOnly = unpaidList.filter(u => !matchedNotionPageIds.has(u.pageId));
+
+  const renderNotionBadge = (stu) => {
+    if (!unpaidSyncedAt) {
+      return '<span class="badge badge-gray">대조 전</span>';
+    }
+    const m = notionMatchByStuId[stu.id];
+    if (m) {
+      const detail = [m.classDate ? m.classDate.slice(5) : '', m.roundLabel].filter(Boolean).join(' · ');
+      return `<span class="badge badge-green">✅ 노션 등록됨${detail ? ' (' + esc(detail) + ')' : ''}</span>`;
+    }
+    return '<span class="badge badge-red">⚠️ 노션 미등록(누락)</span>';
+  };
+
+  const renderNotionPushBtn = (stu, defaultDate) => {
+    if (notionMatchByStuId[stu.id]) return '';
+    return `<button class="btn btn-primary btn-sm" style="width:auto;" onclick="registerToNotionUnpaid('${esc(stu.id)}', '${esc(defaultDate)}', '')">📤 노션 등록</button>`;
+  };
+
+  const pendingBadgeHtml = (dates) => {
+    if (!dates || !dates.length) return '';
+    const txt = dates.map(d => fmtMD(d)).join(', ');
+    return `<div class="stu-meta" style="color:#1d4ed8;">📅 예정 배정 (${dates.length}건): <b>${esc(txt)}</b></div>`;
+  };
+
+  let html = `
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+        <div>
+          <div style="font-weight:800; font-size:15px;">🔔 전체 미납 · 마지막 회차 현황</div>
+          <div class="stu-meta" style="margin-top:2px;">
+            날짜 무관 · 예정 배정 전체 반영${unpaidSyncedAt ? ` · 노션 대조 ${esc(unpaidSyncedAt.slice(5, 16))}` : ' · 노션 대조 필요'}
+          </div>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="refreshNotionUnpaidOnly()">🔄 노션 대조</button>
+      </div>
+      <div class="summary-grid">
+        <div class="summary-box">
+          <div class="s-lbl">출석부 대상 (중복제외)</div>
+          <div class="s-val" style="color:var(--text);">${uniqueAlertMap.size}명</div>
+        </div>
+        <div class="summary-box">
+          <div class="s-lbl">노션 미납 DB</div>
+          <div class="s-val" style="color:var(--primary);">${unpaidList.length}명</div>
+        </div>
+        <div class="summary-box">
+          <div class="s-lbl">노션 미등록(누락)</div>
+          <div class="s-val" style="color:${missingInNotionCount > 0 ? 'var(--danger)' : 'var(--ok)'};">${unpaidSyncedAt ? missingInNotionCount + '명' : '-'}</div>
+        </div>
+      </div>
+    </div>`;
 
   if (carryMatches.length > 0) {
     html += `<div class="section-title"><span class="section-title-left">🔄 재등록 보관 회차 감지 (${carryMatches.length}건)</span></div>`;
@@ -1154,57 +1407,71 @@ function renderAdminAlerts() {
       </div>`).join('');
   }
 
-  if (STATE.scheduledIds.length === 0) {
-    html += `<div class="hint-box">💡 아직 <b>${dt} (${dow})</b> 수업 배정이 없습니다.<br><b>[📅 배정]</b> 탭에서 수업을 추가하면 '마지막 회차 대상'이 자동으로 뜹니다.</div>`;
-  }
-
-  html += `<div class="section-title"><span class="section-title-left">🔴 미납 진행 중 (${overdue.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">잔여 0회 이하</span></span></div>`;
+  // 1. 미납 진행 중
+  html += `<div class="section-title"><span class="section-title-left">🔴 미납 진행 중 (${overdue.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">잔여 0회 이하 · 배정 포함 미납</span></span></div>`;
   if (!overdue.length) {
     html += `<div class="card empty">미납 진행 중인 학생이 없습니다 👏</div>`;
   } else {
-    html += overdue.map(s => `
-      <div class="card alert-card-red">
-        <div class="stu-top">
-          <div>
-            <div class="stu-name">${esc(s.name)} ${schedSet.has(s.id) ? '<span class="badge badge-gray">' + dt.slice(5) + ' 수업</span>' : ''}</div>
-            <div class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회 · 최근출석: ${esc(s.lastDate || '없음')}</div>
+    html += overdue.map(({ stu: s, pendingDates, projRem }) => {
+      const targetDt = pendingDates[0] || STATE.today;
+      const projTxt = (pendingDates.length > 0 && projRem !== s.remaining)
+        ? ` · <b style="color:var(--danger);">배정 반영 시 ${projRem}회</b>`
+        : '';
+      return `
+        <div class="card alert-card-red">
+          <div class="stu-top">
+            <div>
+              <div class="stu-name">${esc(s.name)}</div>
+              <div class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회 · 최근출석: ${esc(s.lastDate || '없음')}${projTxt}</div>
+              ${pendingBadgeHtml(pendingDates)}
+              <div style="margin-top:6px;">${renderNotionBadge(s)}</div>
+            </div>
+            <div>${remainBadge(s.remaining, s.status)}</div>
           </div>
-          <div>${remainBadge(s.remaining, s.status)}</div>
-        </div>
-        <div class="row-actions">
-          <button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 수납</button>
-          <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
-          <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
-        </div>
-      </div>`).join('');
+          <div class="row-actions">
+            ${renderNotionPushBtn(s, targetDt)}
+            <button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 수납</button>
+            <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
+            <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
+          </div>
+        </div>`;
+    }).join('');
   }
 
-  html += `<div class="section-title"><span class="section-title-left">🟡 ${dt.slice(5)}(${dow}) 마지막 회차 임박 (${lastClass.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">잔여 0.5~1.5회</span></span></div>`;
+  // 2. 마지막 회차
+  html += `<div class="section-title"><span class="section-title-left">🟡 마지막 회차 (${lastClass.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">예정 배정 반영 시 마지막 회차 도달</span></span></div>`;
   if (!lastClass.length) {
-    html += `<div class="card empty">해당 날짜에 마지막 회차 대상 학생이 없습니다.</div>`;
+    html += `<div class="card empty">예정 배정 기준으로 마지막 회차에 도달하는 학생이 없습니다.</div>`;
   } else {
-    html += lastClass.map(s => `
-      <div class="card alert-card-yellow">
-        <div class="stu-top">
-          <div>
-            <div class="stu-name">${esc(s.name)}</div>
-            <div class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${s.expiryDate ? ' · 기한: ~' + s.expiryDate.slice(5) + extReasonText(s) : ''}</div>
+    html += lastClass.map(({ stu: s, pendingDates, projRem }) => {
+      const lastSchedDate = pendingDates[pendingDates.length - 1] || STATE.today;
+      return `
+        <div class="card alert-card-yellow">
+          <div class="stu-top">
+            <div>
+              <div class="stu-name">${esc(s.name)}</div>
+              <div class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회 · 배정 반영 후 ${projRem}회${s.expiryDate ? ' · 기한: ~' + s.expiryDate.slice(5) + extReasonText(s) : ''}</div>
+              ${pendingBadgeHtml(pendingDates)}
+              <div style="margin-top:6px;">${renderNotionBadge(s)}</div>
+            </div>
+            <div>${remainBadge(s.remaining, s.status)}</div>
           </div>
-          <div>${remainBadge(s.remaining, s.status)}</div>
-        </div>
-        <div class="row-actions">
-          <button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 선납</button>
-          <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
-          <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
-        </div>
-      </div>`).join('');
+          <div class="row-actions">
+            ${renderNotionPushBtn(s, lastSchedDate)}
+            <button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 선납</button>
+            <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
+            <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
+          </div>
+        </div>`;
+    }).join('');
   }
 
+  // 3. 1개월 기간 만료·임박
   html += `<div class="section-title"><span class="section-title-left">🟣 1개월 기간 만료·임박 (${expiring.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">만료 후 첫 수업 시 새 1회차·보강 이월</span></span></div>`;
   if (!expiring.length) {
     html += `<div class="card empty">기간이 만료되었거나 임박한 학생이 없습니다.</div>`;
   } else {
-    html += expiring.map(s => {
+    html += expiring.map(({ stu: s, pendingDates }) => {
       const isExpired = s.expiryDate < STATE.today;
       const expBadge = isExpired
         ? `<span class="badge badge-purple">기간 만료 (${s.expiryDate.slice(5)}까지)</span>`
@@ -1212,7 +1479,8 @@ function renderAdminAlerts() {
       const withdrawBtns = s.status === '퇴원예정'
         ? `<button class="btn btn-warn btn-sm" onclick="confirmWithdrawKeep('${esc(s.id)}')">퇴원(보관)</button>
            <button class="btn btn-danger btn-sm" onclick="confirmWithdrawZero('${esc(s.id)}')">환불·소멸 퇴원</button>`
-        : `<button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">회차 소멸/충전</button>`;
+        : `${renderNotionPushBtn(s, pendingDates[0] || s.expiryDate)}
+           <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">회차 소멸/충전</button>`;
       const subNote = (s.status === '재원' && isExpired)
         ? `<div class="stu-meta" style="color:#7e22ce;">↳ 다음 수업 시 새 1회차 자동 전환 · 잔여 ${s.remaining}회 보강 이월 예정</div>`
         : '';
@@ -1222,7 +1490,9 @@ function renderAdminAlerts() {
             <div>
               <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)}</div>
               <div class="stu-meta">담당: ${esc(s.teacher)} · 1회차: ${s.cycleStartDate.slice(5)} · 잔여 ${s.remaining}회${extReasonText(s)}</div>
+              ${pendingBadgeHtml(pendingDates)}
               ${subNote}
+              ${s.status === '재원' ? `<div style="margin-top:6px;">${renderNotionBadge(s)}</div>` : ''}
             </div>
             <div style="text-align:right;">${expBadge}</div>
           </div>
@@ -1230,6 +1500,30 @@ function renderAdminAlerts() {
             ${withdrawBtns}
             <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
           </div>
+        </div>`;
+    }).join('');
+  }
+
+  // 4. 역방향 대조: 노션 미납 DB에는 있는데 출석부 위 3개 목록에 없는 학생
+  if (notionOnly.length > 0) {
+    html += `<div class="section-title"><span class="section-title-left">📘 노션 미납 DB에만 있는 학생 (${notionOnly.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">출석부 잔여 여유·배정 전·수납체크 확인</span></span></div>`;
+    html += notionOnly.map(u => {
+      const matchedStu = STATE.students.find(s =>
+        (u.notionStuId && s.notionId === u.notionStuId) || compactName(s.name) === compactName(u.name)
+      );
+      return `
+        <div class="card alert-card-gray">
+          <div class="stu-top">
+            <div>
+              <div class="stu-name">${esc(u.name || '(이름없음)')} ${matchedStu ? statusBadge(matchedStu.status) : ''}</div>
+              <div class="stu-meta">
+                노션 수업일: <b>${esc(u.classDate || '미기재')}</b>${u.roundLabel ? ' · ' + esc(u.roundLabel) : ''}
+                ${matchedStu ? ` · 담당: ${esc(matchedStu.teacher)}` : ' · 출석부 학생 매칭 안 됨'}
+              </div>
+            </div>
+            <div>${matchedStu ? remainBadge(matchedStu.remaining, matchedStu.status) : '<span class="badge badge-gray">미매칭</span>'}</div>
+          </div>
+          ${matchedStu ? `<div class="row-actions"><button class="btn btn-outline btn-sm" onclick="openHistory('${esc(matchedStu.id)}')">📋 출석부 확인</button></div>` : ''}
         </div>`;
     }).join('');
   }
@@ -1321,7 +1615,89 @@ function submitTransfer() {
   quickTransfer(fromSid, toSid);
 }
 
-/* --- 탭 2: 수업 배정 (상단 배정 완료 X 즉시 취소 / 하단 미배정 추가 전용) --- */
+/* --- 탭 2: 수업 배정 + 구글 캘린더 자동 배정 --- */
+
+function runCalendarAutoSchedule() {
+  if (!STATE || STATE.user.role !== 'admin') return;
+  const dt = STATE.targetDate;
+  showLoad(true, `📆 ${dt} (${getWeekdayKor(dt)}) 강사별 구글 캘린더 스캔 중...`);
+  gasRun()
+    .withSuccessHandler(res => {
+      showLoad(false);
+      STATE = res.payload;
+      CAL_SYNC_RESULT = res;
+      SCHED_TO_ADD = new Set();
+      renderApp();
+      toast(`캘린더 자동 배정 완료! (신규 ${res.addedCount}명 / 확인필요 ${res.warnings.length}건)`);
+    })
+    .withFailureHandler(err => {
+      showLoad(false);
+      alert('캘린더 자동 배정 오류:\n' + (err.message || err));
+    })
+    .syncCalendarScheduleForDate(AUTH, dt);
+}
+
+function renderCalendarSyncReport() {
+  const wrap = document.getElementById('cal-sync-report');
+  if (!wrap) return;
+  if (!CAL_SYNC_RESULT || CAL_SYNC_RESULT.date !== STATE.targetDate) {
+    wrap.innerHTML = '';
+    return;
+  }
+  const r = CAL_SYNC_RESULT;
+  const warnList = r.warnings || [];
+  const absList = r.absences || [];
+
+  let html = `
+    <div class="cal-report">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div style="font-weight:700; font-size:13px;">
+          📆 캘린더 스캔 결과 (${r.calendarCount}개 캘린더 · 신규 +${r.addedCount}명 / 기존 ${r.alreadyCount}명)
+        </div>
+        <button class="btn btn-outline btn-sm" style="padding:3px 7px; font-size:11px;" onclick="CAL_SYNC_RESULT=null; renderCalendarSyncReport();">닫기</button>
+      </div>`;
+
+  if (warnList.length > 0) {
+    html += `<div style="margin-top:8px; font-size:12px; font-weight:700; color:#c2410c;">⚠️ 확인 필요 (${warnList.length}건) — 오타·다과목·신규생 시간 미확정</div>`;
+    html += warnList.map(w => `
+      <div class="cal-warn-item">
+        <b>[${esc(w.teacher)}] ${esc(w.time)} · ${esc(w.title)}</b>${w.location ? ` <span class="badge badge-gray">${esc(w.location)}</span>` : ''}
+        <div style="color:#9a3412; margin-top:2px;">↳ ${esc(w.reason)}</div>
+      </div>`).join('');
+  }
+
+  if (absList.length > 0) {
+    html += `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#1d4ed8;">📌 캘린더 결석 감지 (${absList.length}건) — 자동 배정 제외됨</div>`;
+    html += absList.map(a => {
+      const rec = STATE.dayRecords[a.studentId];
+      let actionHtml = '';
+      if (rec) {
+        actionHtml = `<span class="badge badge-green">✅ ${esc(rec.status)}</span>`;
+      } else if (a.suggestedStatus) {
+        const btnCls = a.absCode === '결' ? 'btn-danger' : 'btn-primary';
+        actionHtml = `<button class="btn ${btnCls} btn-sm" style="width:auto; white-space:nowrap;" onclick="markAttendance('${esc(a.studentId)}','${esc(a.suggestedStatus)}','${esc(a.title)}')">${esc(a.suggestedStatus)} 체크</button>`;
+      } else {
+        actionHtml = `<span class="badge badge-orange">구분 미기재</span>`;
+      }
+      return `
+        <div class="cal-abs-item">
+          <div>
+            <b>${esc(a.studentName)}</b> <span class="badge badge-gray">${esc(a.teacher)}</span>
+            <span class="badge ${a.absCode === '결' ? 'badge-red' : 'badge-blue'}">${esc(a.absCode)}</span>
+            <div style="color:#475569; margin-top:2px;">${esc(a.time)} · ${esc(a.title)}</div>
+          </div>
+          <div style="flex-shrink:0;">${actionHtml}</div>
+        </div>`;
+    }).join('');
+  }
+
+  if (warnList.length === 0 && absList.length === 0) {
+    html += `<div style="margin-top:6px; font-size:12px; color:var(--ok); font-weight:600;">✅ 누락·오타 경고 없이 모든 수업이 정상 매칭되었습니다.</div>`;
+  }
+
+  html += `</div>`;
+  wrap.innerHTML = html;
+}
 
 function renderScheduleList() {
   const q = (document.getElementById('sched-search').value || '').trim().toLowerCase();
@@ -1542,7 +1918,10 @@ function renderStudentList() {
     if (stFilter === '재원' && s.status !== '재원') return false;
     if (stFilter === '퇴원예정' && s.status !== '퇴원예정') return false;
     if (stFilter === '퇴원' && s.status !== '퇴원') return false;
-    if (q && !s.name.toLowerCase().includes(q) && !s.teacher.toLowerCase().includes(q)) return false;
+    if (q) {
+      const hay = `${s.name} ${s.teacher} ${s.course || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
 
@@ -1574,13 +1953,14 @@ function renderStudentList() {
     const carryTxt = s.carryover > 0
       ? ` · <span style="color:#2563eb; font-weight:700;">이월보강 ${s.carryover}회 포함</span>`
       : '';
+    const courseTxt = s.course ? ` · 과정: ${esc(s.course)}` : '';
 
     return `
       <div class="card">
         <div class="stu-top">
           <div>
             <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)}</div>
-            <div class="stu-meta">담당: ${esc(s.teacher)} · 요일: ${esc(s.days || '-')} · 기본 ${s.defaultCredits}회${periodTxt}${carryTxt}</div>
+            <div class="stu-meta">담당: ${esc(s.teacher)} · 요일: ${esc(s.days || '-')} · 기본 ${s.defaultCredits}회${courseTxt}${periodTxt}${carryTxt}</div>
             ${s.memo ? `<div class="stu-meta">메모: ${esc(s.memo)}</div>` : ''}
           </div>
           <div>${remainBadge(s.remaining, s.status)}</div>
@@ -1613,59 +1993,167 @@ function cycleStatus(sid) {
     .updateStudentStatus(AUTH, sid, next.trim(), STATE.targetDate);
 }
 
-/* --- 탭 5: 강사 정산 --- */
+/* --- 탭 5: 강사 정산 (기준일 원클릭: 말일=수납횟수 / 지정일=전월 익일~당월 지정일 수업횟수) --- */
+
+function getTeacherSettleList() {
+  const map = new Map();
+  (STATE.staffList || [])
+    .filter(item => item.roleType === '강사' && item.name)
+    .forEach(item => {
+      map.set(item.name, { name: item.name, settleDay: String(item.settleDay || '').trim() });
+    });
+  (STATE.students || []).forEach(s => {
+    if (s.teacher && !map.has(s.teacher)) {
+      map.set(s.teacher, { name: s.teacher, settleDay: '' });
+    }
+  });
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+
+function calcSettlePeriod(ymStr, settleDay) {
+  const [y, m] = ymStr.split('-').map(Number);
+  const pad2 = n => String(n).padStart(2, '0');
+  const curLast = new Date(y, m, 0).getDate();
+
+  if (settleDay === '말일') {
+    return {
+      startDate: `${y}-${pad2(m)}-01`,
+      endDate: `${y}-${pad2(m)}-${pad2(curLast)}`,
+      mode: 'tuition'
+    };
+  }
+
+  const dayNum = Number(String(settleDay || '').replace(/일$/, ''));
+  if (Number.isInteger(dayNum) && dayNum >= 1 && dayNum <= 31) {
+    const endDay = Math.min(dayNum, curLast);
+    const endDate = `${y}-${pad2(m)}-${pad2(endDay)}`;
+
+    // 전월 (기준일 + 1)일부터 당월 기준일까지 (예: 5일 -> 전월 6일 ~ 당월 5일)
+    const prevY = m === 1 ? y - 1 : y;
+    const prevM = m === 1 ? 12 : m - 1;
+    const prevLast = new Date(prevY, prevM, 0).getDate();
+    const startDt = new Date(prevY, prevM - 1, Math.min(dayNum, prevLast) + 1);
+    const startDate = `${startDt.getFullYear()}-${pad2(startDt.getMonth() + 1)}-${pad2(startDt.getDate())}`;
+
+    return { startDate, endDate, mode: 'lessons' };
+  }
+
+  // 기준일 미설정 강사는 당월 1일~말일 수업횟수로 기본 조회
+  return {
+    startDate: `${y}-${pad2(m)}-01`,
+    endDate: `${y}-${pad2(m)}-${pad2(curLast)}`,
+    mode: 'lessons'
+  };
+}
 
 function initSettlementTab() {
-  const sel = document.getElementById('settle-teacher');
-  if (!sel || !STATE) return;
+  if (!STATE) return;
 
-  const prevVal = sel.value;
-  const tSet = new Set();
-  if (Array.isArray(STATE.teachers)) {
-    STATE.teachers.forEach(t => tSet.add(typeof t === 'string' ? t : (t.name || '')));
+  const monthEl = document.getElementById('settle-month');
+  if (!monthEl.value && STATE.today) {
+    monthEl.value = STATE.today.slice(0, 7);
   }
-  (STATE.students || []).forEach(s => { if (s.teacher) tSet.add(s.teacher); });
-  const teachers = [...tSet].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko'));
 
-  sel.innerHTML = teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')
+  const teachers = getTeacherSettleList();
+  const sel = document.getElementById('settle-teacher');
+  const prevVal = sel.value;
+  sel.innerHTML = teachers.map(t => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join('')
     + `<option value="ALL">전체 강사</option>`;
   if (prevVal && [...sel.options].some(o => o.value === prevVal)) sel.value = prevVal;
 
   const sInput = document.getElementById('settle-start');
   const eInput = document.getElementById('settle-end');
-  if (!sInput.value && STATE.today) {
-    sInput.value = STATE.today.slice(0, 8) + '01';
-    applyOneMonthRange();
-  } else if (!eInput.value && STATE.today) {
-    eInput.value = STATE.today;
+  if ((!sInput.value || !eInput.value) && monthEl.value) {
+    const defRange = calcSettlePeriod(monthEl.value, '');
+    sInput.value = defRange.startDate;
+    eInput.value = defRange.endDate;
+  }
+
+  renderSettleTeacherChips();
+}
+
+function renderSettleTeacherChips() {
+  const wrap = document.getElementById('settle-teacher-chips');
+  if (!wrap || !STATE) return;
+  const teachers = getTeacherSettleList();
+  const ym = document.getElementById('settle-month').value || (STATE.today ? STATE.today.slice(0, 7) : '');
+
+  if (!teachers.length) {
+    wrap.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:10px;">등록된 강사가 없습니다. [⚙️ 설정]에서 강사를 추가해 주세요.</div>';
+    return;
+  }
+
+  wrap.innerHTML = teachers.map(t => {
+    const isSel = ACTIVE_SETTLE_TEACHER === t.name;
+    let badgeHtml = '';
+    if (t.settleDay === '말일') {
+      badgeHtml = '<span class="badge badge-green">말일 · 수납횟수</span>';
+    } else if (t.settleDay) {
+      badgeHtml = `<span class="badge badge-blue">매월 ${esc(t.settleDay)}일 · 수업횟수</span>`;
+    } else {
+      badgeHtml = '<span class="badge badge-gray">기준일 미설정</span>';
+    }
+    const range = ym ? calcSettlePeriod(ym, t.settleDay) : null;
+    const periodHint = range ? `${range.startDate.slice(5)} ~ ${range.endDate.slice(5)}` : '';
+
+    return `
+      <button type="button" class="t-chip ${isSel ? 'active' : ''}" onclick="selectTeacherForSettlement('${esc(t.name)}')">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+          <span class="t-chip-name">${esc(t.name)}</span>
+          ${badgeHtml}
+        </div>
+        <div class="t-chip-sub">${esc(periodHint)}</div>
+      </button>`;
+  }).join('');
+}
+
+function shiftSettleMonth(delta) {
+  const el = document.getElementById('settle-month');
+  const cur = el.value || (STATE && STATE.today ? STATE.today.slice(0, 7) : '2026-12');
+  const [y, m] = cur.split('-').map(Number);
+  const dt = new Date(y, m - 1 + delta, 1);
+  el.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+  onSettleMonthChanged();
+}
+
+function onSettleMonthChanged() {
+  renderSettleTeacherChips();
+  if (ACTIVE_SETTLE_TEACHER) {
+    selectTeacherForSettlement(ACTIVE_SETTLE_TEACHER);
   }
 }
 
-function applyOneMonthRange() {
-  const startStr = document.getElementById('settle-start').value;
-  if (!startStr || startStr.length < 10) return;
-  const [y, m, d] = startStr.split('-').map(Number);
-  let exp;
-  if (d === 1) {
-    exp = new Date(y, m, 0);
-  } else {
-    const nextLast = new Date(y, m + 1, 0).getDate();
-    exp = new Date(y, m, Math.min(d - 1, nextLast));
-  }
-  const endStr = `${exp.getFullYear()}-${String(exp.getMonth() + 1).padStart(2, '0')}-${String(exp.getDate()).padStart(2, '0')}`;
-  document.getElementById('settle-end').value = endStr;
+function selectTeacherForSettlement(teacherName) {
+  const teachers = getTeacherSettleList();
+  const info = teachers.find(t => t.name === teacherName) || { name: teacherName, settleDay: '' };
+  const ym = document.getElementById('settle-month').value || (STATE.today ? STATE.today.slice(0, 7) : '');
+  const range = calcSettlePeriod(ym, info.settleDay);
+
+  ACTIVE_SETTLE_TEACHER = teacherName;
+  document.getElementById('settle-teacher').value = teacherName;
+  document.getElementById('settle-start').value = range.startDate;
+  document.getElementById('settle-end').value = range.endDate;
+  document.getElementById('settle-mode').value = range.mode;
+
+  renderSettleTeacherChips();
+  loadSettlement();
 }
 
 function loadSettlement() {
   const teacher = document.getElementById('settle-teacher').value;
   const startDate = document.getElementById('settle-start').value;
   const endDate = document.getElementById('settle-end').value;
+  const mode = document.getElementById('settle-mode').value || 'lessons';
   const wrap = document.getElementById('settle-result');
 
   if (!startDate || !endDate) {
     return toast('시작일과 종료일을 선택해 주세요.');
   }
-  wrap.innerHTML = '<div class="card empty">정산 내역을 불러오는 중...</div>';
+
+  const loadingTxt = mode === 'tuition'
+    ? '💳 노션 입출금내역 [수강료] 수납 횟수 집계 중...'
+    : '📋 출석부 수업 횟수 집계 중...';
+  wrap.innerHTML = `<div class="card empty">${loadingTxt}</div>`;
 
   gasRun()
     .withSuccessHandler(res => {
@@ -1675,25 +2163,81 @@ function loadSettlement() {
     .withFailureHandler(err => {
       wrap.innerHTML = `<div class="card empty" style="color:#dc2626;">오류: ${esc(err.message || err)}</div>`;
     })
-    .getTeacherSettlement(AUTH, teacher, startDate, endDate);
+    .getTeacherSettlement(AUTH, teacher, startDate, endDate, mode);
 }
 
 function renderSettlementResult(res) {
   const wrap = document.getElementById('settle-result');
+
+  // ① 말일 기준 강사: 수납 횟수 결과
+  if (res.mode === 'tuition') {
+    let html = `
+      <div class="card" style="background:#f0fdf4; border-color:#bbf7d0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div style="font-weight:800; font-size:15px;">${esc(res.teacher)} · 수납 횟수 정산</div>
+          <span class="badge badge-green">${esc(res.startDate)} ~ ${esc(res.endDate)}</span>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; text-align:center; margin-bottom:10px;">
+          <div class="summary-box" style="background:#fff;">
+            <div class="s-lbl">총 수강료 수납 건수</div>
+            <div class="s-val" style="color:#15803d;">${res.totalPayments}회</div>
+          </div>
+          <div class="summary-box" style="background:#fff;">
+            <div class="s-lbl">수납 학생 수</div>
+            <div class="s-val">${res.studentCount}명</div>
+          </div>
+        </div>
+        <button class="btn btn-outline btn-sm" style="width:100%;" type="button" onclick="copySettlementText()">📋 정산 내역 복사</button>
+      </div>`;
+
+    if (!res.students || !res.students.length) {
+      html += '<div class="card empty">해당 기간 노션 입출금내역에 [수강료] 수납 기록이 없습니다.</div>';
+      wrap.innerHTML = html;
+      return;
+    }
+
+    html += res.students.map(s => {
+      const logLines = s.logs.map(l => `
+        <div style="font-size:12px; color:#374151; padding:3px 0; border-top:1px dashed #e5e7eb;">
+          ${esc(l.date.slice(5))} · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''}
+        </div>`).join('');
+
+      return `
+        <div class="card">
+          <div class="stu-top" style="margin-bottom:6px;">
+            <div>
+              <div class="stu-name">${esc(s.name)} ${res.teacher === '전체 강사' ? '<span class="badge badge-gray">' + esc(s.teacher) + '</span>' : ''}</div>
+              <div class="stu-meta">결제일: ${s.logs.map(l => l.date.slice(5)).join(', ')}</div>
+            </div>
+            <div style="font-size:17px; font-weight:800; color:#15803d;">${s.payCount}회 수납</div>
+          </div>
+          <div>${logLines}</div>
+        </div>`;
+    }).join('');
+
+    wrap.innerHTML = html;
+    return;
+  }
+
+  // ② 지정일 기준 강사: 수업 횟수 결과
   let html = `
     <div class="card" style="background:#f8fafc;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div style="font-weight:800; font-size:15px;">${esc(res.teacher)} · 수업 횟수 정산</div>
+        <span class="badge badge-blue">${esc(res.startDate)} ~ ${esc(res.endDate)}</span>
+      </div>
       <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; text-align:center; margin-bottom:10px;">
-        <div>
-          <div style="font-size:11px; color:var(--muted);">총 정산 회차</div>
-          <div style="font-size:20px; font-weight:800; color:#2563eb;">${res.totalCredits}회</div>
+        <div class="summary-box" style="background:#fff;">
+          <div class="s-lbl">총 정산 회차</div>
+          <div class="s-val" style="color:#2563eb;">${res.totalCredits}회</div>
         </div>
-        <div>
-          <div style="font-size:11px; color:var(--muted);">수업 학생</div>
-          <div style="font-size:20px; font-weight:800;">${res.studentCount}명</div>
+        <div class="summary-box" style="background:#fff;">
+          <div class="s-lbl">수업 학생</div>
+          <div class="s-val">${res.studentCount}명</div>
         </div>
-        <div>
-          <div style="font-size:11px; color:var(--muted);">당일결석 / 보강</div>
-          <div style="font-size:15px; font-weight:700; margin-top:4px;">${res.totalSameDayAbs}회 / ${res.totalMakeupAbs}건</div>
+        <div class="summary-box" style="background:#fff;">
+          <div class="s-lbl">당일결석 / 보강</div>
+          <div class="s-val" style="font-size:15px; margin-top:6px;">${res.totalSameDayAbs}회 / ${res.totalMakeupAbs}건</div>
         </div>
       </div>
       <button class="btn btn-outline btn-sm" style="width:100%;" type="button" onclick="copySettlementText()">📋 카톡 정산서 복사</button>
@@ -1734,22 +2278,37 @@ function renderSettlementResult(res) {
 function copySettlementText() {
   if (!LAST_SETTLE_DATA) return;
   const r = LAST_SETTLE_DATA;
-  const lines = [
-    `[${r.teacher} 강사님 수업 정산]`,
-    `기간: ${r.startDate} ~ ${r.endDate}`,
-    `총 정산 회차: ${r.totalCredits}회 (${r.studentCount}명)`,
-    '------------------------'
-  ];
-  r.students.forEach(s => {
-    if (s.credits <= 0) return;
-    const dates = s.logs
-      .filter(l => l.deduct > 0)
-      .map(l => `${l.date.slice(5)}${l.deduct !== 1 ? '(' + l.deduct + ')' : ''}${l.status === '당일 결석' ? '(당결)' : ''}`)
-      .join(', ');
-    lines.push(`• ${s.name}: ${s.credits}회 [${dates}]`);
-  });
-  const txt = lines.join('\n');
+  let lines = [];
 
+  if (r.mode === 'tuition') {
+    lines = [
+      `[${r.teacher} 강사님 수강료 수납 정산]`,
+      `기간: ${r.startDate} ~ ${r.endDate}`,
+      `총 수납: ${r.totalPayments}회 (${r.studentCount}명)`,
+      '------------------------'
+    ];
+    r.students.forEach(s => {
+      const dates = s.logs.map(l => l.date.slice(5)).join(', ');
+      lines.push(`• ${s.name}: ${s.payCount}회 [${dates}]`);
+    });
+  } else {
+    lines = [
+      `[${r.teacher} 강사님 수업 정산]`,
+      `기간: ${r.startDate} ~ ${r.endDate}`,
+      `총 정산 회차: ${r.totalCredits}회 (${r.studentCount}명)`,
+      '------------------------'
+    ];
+    r.students.forEach(s => {
+      if (s.credits <= 0) return;
+      const dates = s.logs
+        .filter(l => l.deduct > 0)
+        .map(l => `${l.date.slice(5)}${l.deduct !== 1 ? '(' + l.deduct + ')' : ''}${l.status === '당일 결석' ? '(당결)' : ''}`)
+        .join(', ');
+      lines.push(`• ${s.name}: ${s.credits}회 [${dates}]`);
+    });
+  }
+
+  const txt = lines.join('\n');
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(txt).then(() => toast('정산 내용이 복사되었습니다. 카톡에 붙여넣으세요!'))
       .catch(() => fallbackCopy_(txt));
@@ -1768,7 +2327,7 @@ function fallbackCopy_(txt) {
   toast('정산 내용이 복사되었습니다. 카톡에 붙여넣으세요!');
 }
 
-/* --- 탭 6: 설정 (노션 · 공휴일 · 강사 PIN) --- */
+/* --- 탭 6: 설정 (노션 · 공휴일 · 강사 PIN & 정산기준일) --- */
 
 function renderHolidayList() {
   const wrap = document.getElementById('a-holiday-list');
@@ -1866,11 +2425,23 @@ function renderStaffList() {
     const roleBadge = isAdminRow
       ? '<span class="badge badge-purple">관리자</span>'
       : '<span class="badge badge-blue">강사</span>';
+
+    let settleBadge = '';
+    if (!isAdminRow) {
+      if (item.settleDay === '말일') {
+        settleBadge = '<span class="badge badge-green">정산: 말일(수납)</span>';
+      } else if (item.settleDay) {
+        settleBadge = `<span class="badge badge-blue">정산: 매월 ${esc(item.settleDay)}일(수업)</span>`;
+      } else {
+        settleBadge = '<span class="badge badge-gray">정산일 미설정</span>';
+      }
+    }
+
     return `
       <div class="card">
         <div class="stu-top">
           <div>
-            <div class="stu-name">${esc(item.name)} ${roleBadge}</div>
+            <div class="stu-name">${esc(item.name)} ${roleBadge} ${settleBadge}</div>
             <div class="stu-meta">PIN 번호: <b style="color:var(--text); letter-spacing:1px;">${esc(item.pin)}</b>${item.memo ? ' · ' + esc(item.memo) : ''}</div>
           </div>
           <div style="display:flex; gap:6px;">
@@ -1894,25 +2465,34 @@ function renderStaffList() {
   wrap.innerHTML = html;
 }
 
+function toggleStaffSettleField() {
+  const role = document.getElementById('ms-role').value;
+  document.getElementById('ms-settle-wrap').style.display = role === '강사' ? 'block' : 'none';
+}
+
 function openAddStaffModal() {
   document.getElementById('ms-title').textContent = '강사 · 관리자 추가';
   document.getElementById('ms-row').value = '';
   document.getElementById('ms-role').value = '강사';
   document.getElementById('ms-name').value = '';
   document.getElementById('ms-pin').value = '';
+  document.getElementById('ms-settle-day').value = '';
   document.getElementById('ms-memo').value = '';
+  toggleStaffSettleField();
   document.getElementById('modal-staff').classList.add('open');
 }
 
 function openEditStaffModal(rowNum) {
   const item = (STATE.staffList || []).find(x => x.row === rowNum);
   if (!item) return;
-  document.getElementById('ms-title').textContent = `[${item.name}] 정보 · PIN 수정`;
+  document.getElementById('ms-title').textContent = `[${item.name}] 정보 · PIN · 정산일 수정`;
   document.getElementById('ms-row').value = item.row;
   document.getElementById('ms-role').value = item.roleType || '강사';
   document.getElementById('ms-name').value = item.name || '';
   document.getElementById('ms-pin').value = item.pin || '';
+  document.getElementById('ms-settle-day').value = item.settleDay || '';
   document.getElementById('ms-memo').value = item.memo || '';
+  toggleStaffSettleField();
   document.getElementById('modal-staff').classList.add('open');
 }
 
@@ -1921,6 +2501,7 @@ function submitStaff() {
   const roleType = document.getElementById('ms-role').value;
   const name = document.getElementById('ms-name').value.trim();
   const pin = document.getElementById('ms-pin').value.trim();
+  const settleDay = roleType === '강사' ? document.getElementById('ms-settle-day').value.trim() : '';
   const memo = document.getElementById('ms-memo').value.trim();
 
   if (!name) return toast('이름을 입력해 주세요.');
@@ -1942,7 +2523,7 @@ function submitStaff() {
       renderApp();
     })
     .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .saveStaff(AUTH, { row, roleType, name, pin, memo }, STATE.targetDate);
+    .saveStaff(AUTH, { row, roleType, name, pin, memo, settleDay }, STATE.targetDate);
 }
 
 function removeStaff(rowNum) {
