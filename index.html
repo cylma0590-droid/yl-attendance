@@ -56,6 +56,13 @@
     background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 12px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.06); border: 1px solid var(--border);
   }
+  .card.att-unchecked {
+    border-left: 4px solid var(--warn);
+  }
+  .card.att-checked {
+    border-left: 4px solid var(--ok);
+    background: #fcfefd;
+  }
   .card.att-selected {
     border-color: var(--primary); background: #f8fbff;
     box-shadow: 0 0 0 1px rgba(37,99,235,0.2);
@@ -68,6 +75,31 @@
   }
   .att-chk {
     width: 20px; height: 20px; margin-top: 2px; accent-color: var(--primary); flex-shrink: 0; cursor: pointer;
+  }
+
+  /* 실시간 출석 미체크 현황판 */
+  .att-live-card {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px; margin-bottom: 12px;
+  }
+  .att-live-list {
+    margin-top: 10px; padding-top: 9px; border-top: 1px dashed #e2e8f0;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .att-live-row {
+    display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.45;
+  }
+  .att-t-filter-btn {
+    border: 1px solid #fed7aa; background: #fff7ed; color: #c2410c;
+    border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .att-t-filter-btn.active {
+    background: #ea580c; color: #fff; border-color: #ea580c;
+  }
+  .att-all-done {
+    background: var(--ok-bg); border: 1px solid #bbf7d0; color: #15803d;
+    border-radius: 10px; padding: 10px 12px; font-size: 13px; font-weight: 700;
+    text-align: center; margin-bottom: 12px;
   }
 
   .login-box { max-width: 380px; margin: 50px auto; padding: 24px; }
@@ -330,6 +362,7 @@
       <input type="date" id="t-date" onchange="reloadWithDate(this.value)">
       <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
     </div>
+    <div id="t-live-summary"></div>
     <div id="t-batch-bar"></div>
     <div id="t-list"></div>
 
@@ -396,13 +429,14 @@
       </div>
     </div>
 
-    <!-- 탭 3: 운영자 출석 체크 · 변경 · 일괄 처리 -->
+    <!-- 탭 3: 운영자 출석 체크 · 변경 · 실시간 미체크 현황판 -->
     <div id="admin-att" style="display:none;">
       <div class="date-bar">
         <span style="font-weight:700; font-size:13px;">출석 날짜</span>
         <input type="date" id="a-att-date" onchange="reloadWithDate(this.value)">
         <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
       </div>
+      <div id="a-att-live-summary"></div>
       <div style="display:flex; gap:6px; margin-bottom:10px;">
         <input id="att-search" placeholder="학생 이름 검색..." oninput="renderAdminAttendance()" style="padding:8px 10px; font-size:13px;">
         <select id="att-teacher-filter" onchange="renderAdminAttendance()" style="width:130px; padding:8px; font-size:13px;"></select>
@@ -708,6 +742,8 @@ let ACTIVE_SETTLE_TEACHER = '';
 let LAST_SETTLE_DATA = null;
 let LAST_NOTION_SYNC_HTML = '';
 let CAL_SYNC_RESULT = null;
+let LAST_SERVER_SYNC_MS = 0;
+let LAST_SERVER_SYNC_TIME = '';
 
 // 순차 대기열 · 백그라운드 최신화 충돌 방지 상태
 let OP_QUEUE = [];
@@ -741,7 +777,7 @@ const DEDUCT_MAP_CLIENT = {
 };
 
 function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
 }
 
 function deepClone(obj) {
@@ -759,6 +795,16 @@ function compactName(s) {
 function getLocalTodayKST() {
   const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
   return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+}
+
+function getLocalTimeKST() {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return `${String(kst.getUTCHours()).padStart(2, '0')}:${String(kst.getUTCMinutes()).padStart(2, '0')}:${String(kst.getUTCSeconds()).padStart(2, '0')}`;
+}
+
+function markServerSynced() {
+  LAST_SERVER_SYNC_MS = Date.now();
+  LAST_SERVER_SYNC_TIME = getLocalTimeKST();
 }
 
 function showLoad(on, msg) {
@@ -859,7 +905,7 @@ function fmtMD(dateStr) {
   return `${dateStr.slice(5)}(${getWeekdayKor(dateStr)})`;
 }
 
-/* ================= 로컬 캐시 (0.1초 즉시 열기 · 계정별 분리) ================= */
+/* ================= 로컬 캐시 & 부분 경량 응답 병합 ================= */
 
 function getAccountCacheKey(authObj) {
   const role = (authObj && authObj.role) || 'teacher';
@@ -869,7 +915,7 @@ function getAccountCacheKey(authObj) {
 
 function saveStateCache(authObj, payload) {
   try {
-    if (!payload) return;
+    if (!payload || payload.partial) return;
     localStorage.setItem(getAccountCacheKey(authObj), JSON.stringify({
       savedAt: Date.now(),
       payload: payload
@@ -902,10 +948,53 @@ function clearAllStateCaches() {
   } catch (e) {}
 }
 
+/** Code.gs 단건/일괄 경량 응답(partial)을 CONFIRMED_STATE에 정확히 병합 */
+function mergePartialIntoState(targetState, res) {
+  if (!targetState || !res || !res.partial) return;
+
+  if (res.kind === 'attendance') {
+    if (Array.isArray(res.students) && res.students.length > 0) {
+      const byId = new Map((targetState.students || []).map(s => [s.id, s]));
+      res.students.forEach(u => byId.set(u.id, u));
+      targetState.students = Array.from(byId.values());
+    }
+    if (targetState.targetDate === res.date) {
+      if (!targetState.dayRecords) targetState.dayRecords = {};
+      (res.studentIds || []).forEach(sid => {
+        if (res.dayRecords && res.dayRecords[sid]) {
+          targetState.dayRecords[sid] = res.dayRecords[sid];
+        } else {
+          delete targetState.dayRecords[sid];
+        }
+      });
+    }
+    if (res.pendingSchedulesByStu && targetState.user && targetState.user.role === 'admin') {
+      if (!targetState.pendingSchedulesByStu) targetState.pendingSchedulesByStu = {};
+      Object.keys(res.pendingSchedulesByStu).forEach(sid => {
+        targetState.pendingSchedulesByStu[sid] = res.pendingSchedulesByStu[sid];
+      });
+    }
+  } else if (res.kind === 'removeSchedule') {
+    if (targetState.targetDate === res.date) {
+      targetState.scheduledIds = (targetState.scheduledIds || []).filter(id => id !== res.studentId);
+    }
+    if (targetState.pendingSchedulesByStu && targetState.pendingSchedulesByStu[res.studentId]) {
+      targetState.pendingSchedulesByStu[res.studentId] =
+        targetState.pendingSchedulesByStu[res.studentId].filter(d => d !== res.date);
+    }
+  }
+}
+
 function applyServerState(payload) {
+  if (!payload) return;
   DATA_VERSION++;
-  CONFIRMED_STATE = deepClone(payload);
-  STATE = deepClone(payload);
+  if (payload.partial && CONFIRMED_STATE) {
+    mergePartialIntoState(CONFIRMED_STATE, payload);
+  } else {
+    CONFIRMED_STATE = deepClone(payload);
+    markServerSynced();
+  }
+  STATE = deepClone(CONFIRMED_STATE);
   saveStateCache(AUTH, CONFIRMED_STATE);
 }
 
@@ -996,7 +1085,12 @@ function processOpQueue() {
     OP_QUEUE.shift();
     DATA_VERSION++;
     if (serverPayload) {
-      CONFIRMED_STATE = deepClone(serverPayload);
+      if (serverPayload.partial && CONFIRMED_STATE) {
+        mergePartialIntoState(CONFIRMED_STATE, serverPayload);
+      } else {
+        CONFIRMED_STATE = deepClone(serverPayload);
+        markServerSynced();
+      }
       saveStateCache(AUTH, CONFIRMED_STATE);
     }
     replayOptimisticState();
@@ -1129,6 +1223,8 @@ function doLogout() {
     LAST_SETTLE_DATA = null;
     LAST_NOTION_SYNC_HTML = '';
     CAL_SYNC_RESULT = null;
+    LAST_SERVER_SYNC_MS = 0;
+    LAST_SERVER_SYNC_TIME = '';
     OP_QUEUE = [];
     OP_RUNNING = false;
     BG_REFRESHING = false;
@@ -1170,6 +1266,7 @@ function fetchData(targetDate, silentFail, isBackground) {
       const prevDate = STATE ? STATE.targetDate : '';
 
       CONFIRMED_STATE = deepClone(res);
+      markServerSynced();
       saveStateCache(AUTH, CONFIRMED_STATE);
 
       if (OP_QUEUE.length > 0) {
@@ -1220,6 +1317,14 @@ function reloadWithDate(dateStr) {
   runAfterQueue(() => {
     CAL_SYNC_RESULT = null;
     fetchData(dateStr, false, false);
+  });
+}
+
+function refreshAttendanceLive() {
+  if (!STATE) return;
+  runAfterQueue(() => {
+    fetchData(STATE.targetDate, true, true);
+    toast('최신 출석 현황을 불러오는 중...');
   });
 }
 
@@ -1360,14 +1465,14 @@ function renderApp() {
     renderStudentList();
     renderHolidayList();
     renderStaffList();
-    switchAdminTab(ADMIN_TAB);
+    showAdminTabPanel(ADMIN_TAB);
   } else {
     document.getElementById('t-date').value = STATE.targetDate;
     renderTeacherPanel();
   }
 }
 
-/* ================= 공통 일괄 출석 바 & 출석 카드 렌더링 ================= */
+/* ================= 공통 일괄 출석 바 & 출석 카드 렌더링 (미체크 상단 구분) ================= */
 
 function rerenderActiveAttView() {
   if (!STATE) return;
@@ -1477,6 +1582,7 @@ function renderAttendanceCard(s, showTeacherMeta) {
   const cur = rec ? rec.status : '';
   const isSched = STATE.scheduledIds.includes(s.id);
   const isSel = ATT_SELECTED.has(s.id);
+  const stateCls = isSel ? 'att-selected' : (rec ? 'att-checked' : 'att-unchecked');
 
   const mainBtns = MAIN_STATUSES.map(b =>
     `<button class="att-btn ${cur === b.val ? b.cls : ''}" onclick="markAttendance('${esc(s.id)}','${esc(b.val)}')">${b.label}</button>`
@@ -1490,14 +1596,17 @@ function renderAttendanceCard(s, showTeacherMeta) {
     : `기본요일: ${esc(s.days || '-')} · 최근출석: ${esc(s.lastDate || '없음')}${s.carryover > 0 ? ` · <b style="color:#2563eb;">이월보강 ${s.carryover}회</b>` : ''}`;
 
   const extraTag = showTeacherMeta && !isSched ? '<span class="badge badge-gray">배정외</span>' : '';
+  const checkTag = rec
+    ? '<span class="badge badge-green">체크완료</span>'
+    : '<span class="badge badge-orange">미체크</span>';
 
   return `
-    <div class="card ${isSel ? 'att-selected' : ''}">
+    <div class="card ${stateCls}">
       <div class="stu-top">
         <label class="att-title-row">
           <input type="checkbox" class="att-chk" ${isSel ? 'checked' : ''} onchange="toggleAttSelect('${esc(s.id)}', this.checked)">
           <div>
-            <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)} ${extraTag}</div>
+            <div class="stu-name">${esc(s.name)} ${checkTag} ${statusBadge(s.status)} ${extraTag}</div>
             <div class="stu-meta">${metaLine}</div>
           </div>
         </label>
@@ -1514,15 +1623,41 @@ function renderAttendanceCard(s, showTeacherMeta) {
     </div>`;
 }
 
+/** 미체크 학생 상단 · 체크 완료 학생 하단 분리 렌더링 공통 함수 */
+function buildGroupedAttendanceHtml(uncheckedList, checkedList, showTeacherMeta) {
+  let html = '';
+
+  if (uncheckedList.length === 0 && checkedList.length > 0) {
+    html += `<div class="att-all-done">🎉 모든 학생(${checkedList.length}명)의 출석 체크가 완료되었습니다!</div>`;
+  } else if (uncheckedList.length > 0) {
+    html += `<div class="section-title" style="margin-top:4px;"><span class="section-title-left">⏳ 출석 미체크 (${uncheckedList.length}명)</span></div>`;
+    html += uncheckedList.map(s => renderAttendanceCard(s, showTeacherMeta)).join('');
+  }
+
+  if (checkedList.length > 0) {
+    html += `<div class="section-title"><span class="section-title-left">✅ 출석 체크 완료 (${checkedList.length}명)</span></div>`;
+    html += checkedList.map(s => renderAttendanceCard(s, showTeacherMeta)).join('');
+  }
+
+  return html;
+}
+
 /* ================= 강사 화면 ================= */
 
 function renderTeacherPanel() {
   const showIds = new Set([...STATE.scheduledIds, ...Object.keys(STATE.dayRecords), ...EXTRA_TEACHER_IDS]);
-  const list = STATE.students.filter(s => showIds.has(s.id));
+  const rawList = STATE.students
+    .filter(s => showIds.has(s.id))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+
+  const unchecked = rawList.filter(s => !STATE.dayRecords[s.id]);
+  const checked = rawList.filter(s => Boolean(STATE.dayRecords[s.id]));
+  const orderedList = [...unchecked, ...checked];
+
   const extraList = STATE.students.filter(s => !showIds.has(s.id) && (s.status === '재원' || s.status === '퇴원예정'));
 
-  CURRENT_ATT_LIST = list;
-  const visibleSet = new Set(list.map(s => s.id));
+  CURRENT_ATT_LIST = orderedList;
+  const visibleSet = new Set(orderedList.map(s => s.id));
   ATT_SELECTED.forEach(sid => { if (!visibleSet.has(sid)) ATT_SELECTED.delete(sid); });
 
   const extraSel = document.getElementById('t-extra-stu');
@@ -1530,15 +1665,42 @@ function renderTeacherPanel() {
     ? extraList.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.status === '퇴원예정' ? ' [퇴원예정]' : ''} (잔여 ${s.remaining}회)</option>`).join('')
     : '<option value="">추가할 학생 없음</option>';
 
-  renderBatchAttBar('t-batch-bar', list);
+  const liveWrap = document.getElementById('t-live-summary');
+  if (rawList.length > 0) {
+    liveWrap.innerHTML = `
+      <div class="att-live-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+          <div style="font-weight:700; font-size:13px;">📊 ${esc(STATE.targetDate)} (${getWeekdayKor(STATE.targetDate)}) 출석 현황</div>
+          <button class="btn btn-outline btn-sm" onclick="refreshAttendanceLive()">🔄 새로고침</button>
+        </div>
+        <div class="summary-grid">
+          <div class="summary-box">
+            <div class="s-lbl">전체 수업</div>
+            <div class="s-val">${rawList.length}명</div>
+          </div>
+          <div class="summary-box">
+            <div class="s-lbl">⏳ 미체크</div>
+            <div class="s-val" style="color:${unchecked.length > 0 ? 'var(--warn)' : 'var(--ok)'};">${unchecked.length}명</div>
+          </div>
+          <div class="summary-box">
+            <div class="s-lbl">✅ 체크 완료</div>
+            <div class="s-val" style="color:var(--ok);">${checked.length}명</div>
+          </div>
+        </div>
+      </div>`;
+  } else {
+    liveWrap.innerHTML = '';
+  }
+
+  renderBatchAttBar('t-batch-bar', orderedList);
 
   const wrap = document.getElementById('t-list');
-  if (!list.length) {
+  if (!orderedList.length) {
     wrap.innerHTML = `<div class="card empty">📅 ${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)})에 배정된 수업이 없습니다.<br>보강 수업이 있다면 아래에서 학생을 선택해 추가해 주세요.</div>`;
     return;
   }
 
-  wrap.innerHTML = list.map(s => renderAttendanceCard(s, false)).join('');
+  wrap.innerHTML = buildGroupedAttendanceHtml(unchecked, checked, false);
 }
 
 function addExtraStudentToTeacherView() {
@@ -1585,7 +1747,7 @@ function removeAttendance(studentId, dateOverride) {
   const targetDt = dateOverride || STATE.targetDate;
   if (!confirm(`[${targetDt}] 출석 체크를 취소할까요?`)) return;
 
-  // 이력 모달에서 다른 날짜 기록을 취소할 때는 기존처럼 서버 확인 후 모달 닫기
+  // 이력 모달에서 다른 날짜 기록을 취소할 때는 서버 확인 후 모달 닫기
   if (dateOverride) {
     runAfterQueue(() => {
       showLoad(true);
@@ -1624,8 +1786,7 @@ function removeAttendance(studentId, dateOverride) {
 
 /* ================= 운영자 화면 ================= */
 
-function switchAdminTab(tab) {
-  ADMIN_TAB = tab;
+function showAdminTabPanel(tab) {
   ['alerts', 'schedule', 'att', 'students', 'settle', 'staff'].forEach(t => {
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
     document.getElementById('admin-' + t).style.display = t === tab ? 'block' : 'none';
@@ -1634,6 +1795,19 @@ function switchAdminTab(tab) {
   if (tab === 'staff') {
     renderHolidayList();
     renderStaffList();
+  }
+}
+
+function switchAdminTab(tab) {
+  const prevTab = ADMIN_TAB;
+  ADMIN_TAB = tab;
+  showAdminTabPanel(tab);
+
+  // 출석 탭으로 진입 시 5초 이상 지났으면 강사들이 방금 체크한 내용을 백그라운드로 자동 최신화
+  if (tab === 'att' && prevTab !== 'att' && STATE && OP_QUEUE.length === 0 && !BG_REFRESHING) {
+    if (Date.now() - LAST_SERVER_SYNC_MS > 5000) {
+      fetchData(STATE.targetDate, true, true);
+    }
   }
 }
 
@@ -2240,25 +2414,99 @@ function clearAllScheduled() {
   });
 }
 
-/* --- 탭 3: 운영자 출석 체크 · 변경 · 일괄 처리 --- */
+/* --- 탭 3: 운영자 출석 체크 · 변경 · 실시간 미체크 현황판 --- */
+
+function toggleAdminAttTeacherFilter(teacherName) {
+  const sel = document.getElementById('att-teacher-filter');
+  if (!sel) return;
+  sel.value = (sel.value === teacherName) ? '' : teacherName;
+  renderAdminAttendance();
+}
 
 function renderAdminAttendance() {
   const q = (document.getElementById('att-search').value || '').trim().toLowerCase();
   const tf = document.getElementById('att-teacher-filter').value;
 
   const showIds = new Set([...STATE.scheduledIds, ...Object.keys(STATE.dayRecords), ...EXTRA_ADMIN_ATT_IDS]);
+
+  // 해당 날짜 전체(필터 무관) 실시간 현황 집계
+  const allDayList = STATE.students
+    .filter(s => showIds.has(s.id))
+    .sort((a, b) => a.teacher.localeCompare(b.teacher, 'ko') || a.name.localeCompare(b.name, 'ko'));
+  const allUnchecked = allDayList.filter(s => !STATE.dayRecords[s.id]);
+  const allCheckedCount = allDayList.length - allUnchecked.length;
+
+  // 강사별 미체크 명단 그룹핑
+  const uncheckedByTeacher = new Map();
+  allUnchecked.forEach(s => {
+    const t = s.teacher || '미지정';
+    if (!uncheckedByTeacher.has(t)) uncheckedByTeacher.set(t, []);
+    uncheckedByTeacher.get(t).push(s.name);
+  });
+
+  const liveWrap = document.getElementById('a-att-live-summary');
+  if (liveWrap) {
+    let liveHtml = `
+      <div class="att-live-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:800; font-size:14px;">📊 ${esc(STATE.targetDate)} (${getWeekdayKor(STATE.targetDate)}) 실시간 출석 현황</div>
+            <div class="stu-meta" style="margin-top:1px;">${LAST_SERVER_SYNC_TIME ? esc(LAST_SERVER_SYNC_TIME) + ' 기준' : '실시간 현황'} · 강사 버튼 클릭 시 바로 필터링</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="refreshAttendanceLive()">🔄 새로고침</button>
+        </div>
+        <div class="summary-grid">
+          <div class="summary-box">
+            <div class="s-lbl">전체 수업</div>
+            <div class="s-val">${allDayList.length}명</div>
+          </div>
+          <div class="summary-box">
+            <div class="s-lbl">⏳ 미체크</div>
+            <div class="s-val" style="color:${allUnchecked.length > 0 ? 'var(--danger)' : 'var(--ok)'};">${allUnchecked.length}명</div>
+          </div>
+          <div class="summary-box">
+            <div class="s-lbl">✅ 체크 완료</div>
+            <div class="s-val" style="color:var(--ok);">${allCheckedCount}명</div>
+          </div>
+        </div>`;
+
+    if (allUnchecked.length > 0) {
+      liveHtml += `<div class="att-live-list">`;
+      uncheckedByTeacher.forEach((names, tName) => {
+        const isAct = (tf === tName);
+        liveHtml += `
+          <div class="att-live-row">
+            <button type="button" class="att-t-filter-btn ${isAct ? 'active' : ''}" onclick="toggleAdminAttTeacherFilter('${esc(tName)}')">
+              ${esc(tName)} (${names.length})
+            </button>
+            <div style="color:#334155;">${esc(names.join(', '))}</div>
+          </div>`;
+      });
+      if (tf) {
+        liveHtml += `<div style="text-align:right; margin-top:2px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="toggleAdminAttTeacherFilter('')">전체 강사 보기</button></div>`;
+      }
+      liveHtml += `</div>`;
+    } else if (allDayList.length > 0) {
+      liveHtml += `<div style="margin-top:8px; font-size:12px; font-weight:700; color:var(--ok); text-align:center;">🎉 오늘 모든 강사님의 출석 체크가 완료되었습니다!</div>`;
+    }
+
+    liveHtml += `</div>`;
+    liveWrap.innerHTML = liveHtml;
+  }
+
   const filterFn = (s) => {
     if (tf && s.teacher !== tf) return false;
     if (q && !s.name.toLowerCase().includes(q) && !s.teacher.toLowerCase().includes(q)) return false;
     return true;
   };
 
-  const list = STATE.students
-    .filter(s => showIds.has(s.id) && filterFn(s))
-    .sort((a, b) => a.teacher.localeCompare(b.teacher, 'ko') || a.name.localeCompare(b.name, 'ko'));
+  const filtered = allDayList.filter(filterFn);
+  const unchecked = filtered.filter(s => !STATE.dayRecords[s.id]);
+  const checked = filtered.filter(s => Boolean(STATE.dayRecords[s.id]));
+  const orderedList = [...unchecked, ...checked];
 
-  CURRENT_ATT_LIST = list;
-  const visibleSet = new Set(list.map(s => s.id));
+  CURRENT_ATT_LIST = orderedList;
+  const visibleSet = new Set(orderedList.map(s => s.id));
   ATT_SELECTED.forEach(sid => { if (!visibleSet.has(sid)) ATT_SELECTED.delete(sid); });
 
   const extraList = STATE.students
@@ -2270,15 +2518,15 @@ function renderAdminAttendance() {
     ? extraList.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.teacher)} · 잔여 ${s.remaining}회)</option>`).join('')
     : '<option value="">추가할 학생 없음</option>';
 
-  renderBatchAttBar('a-att-batch-bar', list);
+  renderBatchAttBar('a-att-batch-bar', orderedList);
 
   const wrap = document.getElementById('a-att-list');
-  if (!list.length) {
+  if (!orderedList.length) {
     wrap.innerHTML = `<div class="card empty">📅 ${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)}) 표시할 수업이 없습니다.<br>아래에서 학생을 선택해 바로 출석을 체크할 수 있습니다.</div>`;
     return;
   }
 
-  wrap.innerHTML = list.map(s => renderAttendanceCard(s, true)).join('');
+  wrap.innerHTML = buildGroupedAttendanceHtml(unchecked, checked, true);
 }
 
 function addExtraStudentToAdminAtt() {
