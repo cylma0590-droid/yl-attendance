@@ -36,8 +36,13 @@
     position: sticky; top: 0; z-index: 20;
   }
   .header h1 { margin: 0; font-size: 16px; font-weight: 700; }
-  .header-sub { font-size: 12px; color: #94a3b8; }
+  .header-sub { font-size: 12px; color: #94a3b8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .header-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+  .sync-pill {
+    display: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: rgba(59,130,246,0.28); color: #bfdbfe; white-space: nowrap;
+  }
+  .sync-pill.saving { background: rgba(245,158,11,0.28); color: #fde68a; }
   .btn-logout {
     background: rgba(255,255,255,0.15); color: #fff; border: none; border-radius: 6px;
     padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
@@ -307,7 +312,10 @@
   <div class="header">
     <div>
       <h1 id="hdr-title">와이엘 출석부</h1>
-      <div id="hdr-sub" class="header-sub"></div>
+      <div class="header-sub">
+        <span id="hdr-sub"></span>
+        <span id="hdr-sync-pill" class="sync-pill"></span>
+      </div>
     </div>
     <div class="header-actions">
       <button id="btn-hdr-notion" class="btn-hdr-sync" style="display:none;" onclick="runNotionSync()">🔄 노션</button>
@@ -627,6 +635,12 @@
 // Apps Script 웹앱 배포 URL (새 배포로 주소가 바뀐 경우에만 이 한 줄을 수정하세요)
 const API_URL = 'https://script.google.com/macros/s/AKfycbzYZrQ2KhA7VV84IuwW1V0Vg-ypz8CAjDc072LqX_OCwwbfS3MYlBOe3C7Z-KsnCQSQFQ/exec';
 
+const STORAGE_KEYS = {
+  AUTH: 'yl_att_auth',
+  TEACHERS: 'yl_att_teachers_v1',
+  STATE_PREFIX: 'yl_att_state_v2:'
+};
+
 /** 쿠키 없이(credentials: 'omit') Apps Script API와 통신해 다중 구글 계정 충돌을 원천 차단 */
 function gasRun() {
   let okCb = function() {};
@@ -680,7 +694,8 @@ function gasRun() {
 }
 
 let AUTH = { role: 'teacher', name: '', pin: '' };
-let STATE = null;
+let CONFIRMED_STATE = null; // 서버가 최종 확인한 원본 상태
+let STATE = null;           // 화면 표시용 상태 (CONFIRMED_STATE + 대기열 즉시반영)
 let ADMIN_TAB = 'alerts';
 let SCHED_TO_ADD = new Set();
 let ATT_SELECTED = new Set();
@@ -693,6 +708,14 @@ let ACTIVE_SETTLE_TEACHER = '';
 let LAST_SETTLE_DATA = null;
 let LAST_NOTION_SYNC_HTML = '';
 let CAL_SYNC_RESULT = null;
+
+// 순차 대기열 · 백그라운드 최신화 충돌 방지 상태
+let OP_QUEUE = [];
+let OP_RUNNING = false;
+let AFTER_QUEUE_CBS = [];
+let BG_REFRESHING = false;
+let DATA_VERSION = 0;
+let FETCH_SEQ = 0;
 
 const DAYS_KOR = ['일', '월', '화', '수', '목', '금', '토'];
 const MAIN_STATUSES = [
@@ -707,9 +730,22 @@ const SUB_STATUSES = [
   { label: '0.5회 출석 (-0.5)', val: '0.5회 출석', cls: 'sel-half' }
 ];
 const ALL_ATT_STATUSES = [...MAIN_STATUSES, ...SUB_STATUSES];
+const DEDUCT_MAP_CLIENT = {
+  '출석': 1,
+  '당일 결석': 1,
+  '보강 결석(학생사정)': 0,
+  '보강 결석(강사사정)': 0,
+  '2회 출석': 2,
+  '1.5회 출석': 1.5,
+  '0.5회 출석': 0.5
+};
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function deepClone(obj) {
+  return obj ? JSON.parse(JSON.stringify(obj)) : null;
 }
 
 function round1(num) {
@@ -720,16 +756,37 @@ function compactName(s) {
   return String(s || '').replace(/\s+/g, '').trim();
 }
 
+function getLocalTodayKST() {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+}
+
 function showLoad(on, msg) {
   const el = document.getElementById('loader');
   el.textContent = msg || '불러오는 중...';
   el.style.display = on ? 'flex' : 'none';
 }
 
+function updateHeaderSyncPill() {
+  const el = document.getElementById('hdr-sync-pill');
+  if (!el) return;
+  if (OP_QUEUE.length > 0) {
+    el.textContent = OP_QUEUE.length === 1 ? '💾 저장 중...' : `💾 저장 중 (${OP_QUEUE.length}건)...`;
+    el.className = 'sync-pill saving';
+    el.style.display = 'inline-block';
+  } else if (BG_REFRESHING) {
+    el.textContent = '🔄 최신화 중...';
+    el.className = 'sync-pill';
+    el.style.display = 'inline-block';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg; el.style.display = 'block';
-  clearTimeout(window._t); window._t = setTimeout(() => el.style.display = 'none', 2800);
+  clearTimeout(window._t); window._t = setTimeout(() => el.style.display = 'none', 2600);
 }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
@@ -802,28 +859,241 @@ function fmtMD(dateStr) {
   return `${dateStr.slice(5)}(${getWeekdayKor(dateStr)})`;
 }
 
+/* ================= 로컬 캐시 (0.1초 즉시 열기 · 계정별 분리) ================= */
+
+function getAccountCacheKey(authObj) {
+  const role = (authObj && authObj.role) || 'teacher';
+  const name = role === 'admin' ? 'admin' : String((authObj && authObj.name) || '').trim();
+  return `${STORAGE_KEYS.STATE_PREFIX}${role}:${name}`;
+}
+
+function saveStateCache(authObj, payload) {
+  try {
+    if (!payload) return;
+    localStorage.setItem(getAccountCacheKey(authObj), JSON.stringify({
+      savedAt: Date.now(),
+      payload: payload
+    }));
+    if (Array.isArray(payload.teachers) && payload.teachers.length > 0) {
+      localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(payload.teachers));
+    }
+  } catch (e) {}
+}
+
+function loadStateCache(authObj) {
+  try {
+    const raw = localStorage.getItem(getAccountCacheKey(authObj));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.payload) return null;
+    // 오늘 날짜와 일치하는 캐시만 즉시 표시 (날짜가 바뀐 경우 어제 화면 스침 방지)
+    if (parsed.payload.today !== getLocalTodayKST()) return null;
+    return parsed.payload;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearAllStateCaches() {
+  try {
+    Object.keys(localStorage).forEach(k => {
+      if (k.startsWith(STORAGE_KEYS.STATE_PREFIX)) localStorage.removeItem(k);
+    });
+  } catch (e) {}
+}
+
+function applyServerState(payload) {
+  DATA_VERSION++;
+  CONFIRMED_STATE = deepClone(payload);
+  STATE = deepClone(payload);
+  saveStateCache(AUTH, CONFIRMED_STATE);
+}
+
+/* ================= 즉시 반영 UI · 순차 대기열 · 자동 롤백 엔진 ================= */
+
+window.addEventListener('beforeunload', function(e) {
+  if (OP_QUEUE.length > 0) {
+    e.preventDefault();
+    e.returnValue = '출석/배정 변경 사항을 서버에 저장 중입니다. 잠시만 기다려 주세요.';
+  }
+});
+
+function replayOptimisticState() {
+  if (!CONFIRMED_STATE) return;
+  const next = deepClone(CONFIRMED_STATE);
+
+  OP_QUEUE.forEach(op => {
+    if (op.date && next.targetDate !== op.date) return;
+
+    if (op.type === 'markAtt') {
+      const stu = (next.students || []).find(s => s.id === op.studentId);
+      const prevRec = next.dayRecords[op.studentId];
+      const prevDed = prevRec ? Number(prevRec.deduct || 0) : 0;
+      const newDed = DEDUCT_MAP_CLIENT[op.status] != null ? DEDUCT_MAP_CLIENT[op.status] : 0;
+      if (stu) {
+        stu.remaining = round1(stu.remaining + prevDed - newDed);
+        if (stu.rawStatus === '퇴원예정' && stu.remaining <= 0) stu.status = '퇴원';
+        else if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
+      }
+      next.dayRecords[op.studentId] = { status: op.status, deduct: newDed, memo: op.memo || '' };
+      if (next.pendingSchedulesByStu && next.pendingSchedulesByStu[op.studentId]) {
+        next.pendingSchedulesByStu[op.studentId] = next.pendingSchedulesByStu[op.studentId].filter(d => d !== op.date);
+      }
+    } else if (op.type === 'cancelAtt') {
+      const stu = (next.students || []).find(s => s.id === op.studentId);
+      const prevRec = next.dayRecords[op.studentId];
+      if (prevRec) {
+        if (stu) {
+          stu.remaining = round1(stu.remaining + Number(prevRec.deduct || 0));
+          if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
+        }
+        delete next.dayRecords[op.studentId];
+        if (next.scheduledIds.includes(op.studentId) && op.date >= next.today && next.pendingSchedulesByStu) {
+          const arr = next.pendingSchedulesByStu[op.studentId] || [];
+          if (!arr.includes(op.date)) {
+            arr.push(op.date);
+            arr.sort();
+            next.pendingSchedulesByStu[op.studentId] = arr;
+          }
+        }
+      }
+    } else if (op.type === 'removeSched') {
+      next.scheduledIds = (next.scheduledIds || []).filter(id => id !== op.studentId);
+      if (next.pendingSchedulesByStu && next.pendingSchedulesByStu[op.studentId]) {
+        next.pendingSchedulesByStu[op.studentId] = next.pendingSchedulesByStu[op.studentId].filter(d => d !== op.date);
+      }
+    }
+  });
+
+  STATE = next;
+}
+
+function enqueueOptimisticOp(op) {
+  OP_QUEUE.push(op);
+  replayOptimisticState();
+  updateHeaderSyncPill();
+  renderApp();
+  processOpQueue();
+}
+
+function processOpQueue() {
+  if (OP_RUNNING) return;
+  if (OP_QUEUE.length === 0) {
+    updateHeaderSyncPill();
+    if (AFTER_QUEUE_CBS.length > 0) {
+      const cbs = AFTER_QUEUE_CBS.splice(0);
+      showLoad(false);
+      cbs.forEach(fn => { try { fn(); } catch (e) {} });
+    }
+    return;
+  }
+
+  OP_RUNNING = true;
+  updateHeaderSyncPill();
+  const op = OP_QUEUE[0];
+
+  const onSuccess = (serverPayload) => {
+    OP_QUEUE.shift();
+    DATA_VERSION++;
+    if (serverPayload) {
+      CONFIRMED_STATE = deepClone(serverPayload);
+      saveStateCache(AUTH, CONFIRMED_STATE);
+    }
+    replayOptimisticState();
+    OP_RUNNING = false;
+    updateHeaderSyncPill();
+    renderApp();
+    if (OP_QUEUE.length === 0 && op.successToast) {
+      toast(op.successToast);
+    }
+    processOpQueue();
+  };
+
+  const onFailure = (err) => {
+    OP_QUEUE.shift(); // 실패한 항목만 제거하고 나머지 정상 대기열 재적용 -> 자동 롤백
+    replayOptimisticState();
+    OP_RUNNING = false;
+    updateHeaderSyncPill();
+    renderApp();
+    alert(`⚠️ [${op.label}] 저장에 실패하여 원래 상태로 되돌렸습니다.\n\n사유: ${(err && err.message) || err}`);
+    processOpQueue();
+  };
+
+  try {
+    op.run(onSuccess, onFailure);
+  } catch (e) {
+    onFailure(e);
+  }
+}
+
+/** 민감 작업·날짜 이동 전 대기열 저장이 끝날 때까지 자동 대기 */
+function runAfterQueue(fn) {
+  if (OP_QUEUE.length === 0 && !OP_RUNNING) {
+    fn();
+    return;
+  }
+  showLoad(true, '이전 변경 사항 저장 완료 대기 중...');
+  AFTER_QUEUE_CBS.push(fn);
+}
+
 /* ================= 초기화 & 로그인 ================= */
 
-window.onload = function() {
-  showLoad(true);
+function populateTeacherDropdown(teachers) {
+  const sel = document.getElementById('login-teacher');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = (teachers && teachers.length)
+    ? teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')
+    : '<option value="">등록된 강사 없음</option>';
+  if (prev && teachers && teachers.includes(prev)) sel.value = prev;
+}
+
+function loadLoginTeachers(showSpinner) {
+  if (showSpinner) showLoad(true);
   gasRun()
     .withSuccessHandler(res => {
-      showLoad(false);
-      const sel = document.getElementById('login-teacher');
-      sel.innerHTML = res.teachers.length
-        ? res.teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')
-        : '<option value="">등록된 강사 없음</option>';
-
-      try {
-        const saved = JSON.parse(localStorage.getItem('yl_att_auth') || 'null');
-        if (saved && saved.pin) {
-          AUTH = saved;
-          fetchData(null, true);
-        }
-      } catch(e) {}
+      if (showSpinner) showLoad(false);
+      const list = (res && res.teachers) || [];
+      try { localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(list)); } catch (e) {}
+      populateTeacherDropdown(list);
     })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
+    .withFailureHandler(err => {
+      if (showSpinner) { showLoad(false); alert(err.message); }
+    })
     .getLoginOptions();
+}
+
+window.onload = function() {
+  // 1) 저장된 강사 목록이 있으면 즉시 채워두기
+  let cachedTeachers = null;
+  try {
+    cachedTeachers = JSON.parse(localStorage.getItem(STORAGE_KEYS.TEACHERS) || 'null');
+    if (Array.isArray(cachedTeachers) && cachedTeachers.length > 0) {
+      populateTeacherDropdown(cachedTeachers);
+    }
+  } catch (e) {}
+
+  // 2) 자동 로그인 정보 확인 (2단 통신 통합 -> 즉시 1회 호출)
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.AUTH) || 'null');
+  } catch (e) {}
+
+  if (saved && saved.pin) {
+    AUTH = saved;
+    const cachedPayload = loadStateCache(AUTH);
+    if (cachedPayload) {
+      // 0.1초 즉시 화면 표시 후 백그라운드 최신화
+      CONFIRMED_STATE = deepClone(cachedPayload);
+      STATE = deepClone(cachedPayload);
+      renderApp();
+      fetchData(null, true, true);
+    } else {
+      fetchData(null, true, false);
+    }
+  } else {
+    loadLoginTeachers(!(cachedTeachers && cachedTeachers.length > 0));
+  }
 };
 
 function setRole(role) {
@@ -838,51 +1108,108 @@ function doLogin() {
   if (!pin) return toast('비밀번호를 입력해 주세요.');
   AUTH.name = AUTH.role === 'teacher' ? document.getElementById('login-teacher').value : '관리자';
   AUTH.pin = pin;
-  fetchData(null, false);
+  fetchData(null, false, false);
 }
 
 function doLogout() {
-  localStorage.removeItem('yl_att_auth');
-  AUTH = { role: 'teacher', name: '', pin: '' };
-  STATE = null;
-  ADMIN_TAB = 'alerts';
-  SCHED_TO_ADD = new Set();
-  ATT_SELECTED = new Set();
-  BATCH_ATT_STATUS = '출석';
-  CURRENT_ATT_LIST = [];
-  EXTRA_TEACHER_IDS = new Set();
-  EXTRA_ADMIN_ATT_IDS = new Set();
-  ACTIVE_SETTLE_TEACHER = '';
-  LAST_SETTLE_DATA = null;
-  LAST_NOTION_SYNC_HTML = '';
-  CAL_SYNC_RESULT = null;
-  document.getElementById('login-pin').value = '';
-  document.getElementById('btn-hdr-notion').style.display = 'none';
-  document.getElementById('view-app').style.display = 'none';
-  document.getElementById('view-login').style.display = 'block';
-  setRole('teacher');
+  runAfterQueue(() => {
+    localStorage.removeItem(STORAGE_KEYS.AUTH);
+    clearAllStateCaches();
+    AUTH = { role: 'teacher', name: '', pin: '' };
+    CONFIRMED_STATE = null;
+    STATE = null;
+    ADMIN_TAB = 'alerts';
+    SCHED_TO_ADD = new Set();
+    ATT_SELECTED = new Set();
+    BATCH_ATT_STATUS = '출석';
+    CURRENT_ATT_LIST = [];
+    EXTRA_TEACHER_IDS = new Set();
+    EXTRA_ADMIN_ATT_IDS = new Set();
+    ACTIVE_SETTLE_TEACHER = '';
+    LAST_SETTLE_DATA = null;
+    LAST_NOTION_SYNC_HTML = '';
+    CAL_SYNC_RESULT = null;
+    OP_QUEUE = [];
+    OP_RUNNING = false;
+    BG_REFRESHING = false;
+    updateHeaderSyncPill();
+    document.getElementById('login-pin').value = '';
+    document.getElementById('btn-hdr-notion').style.display = 'none';
+    document.getElementById('view-app').style.display = 'none';
+    document.getElementById('view-login').style.display = 'block';
+    setRole('teacher');
+    loadLoginTeachers(false);
+  });
 }
 
-function fetchData(targetDate, silentFail) {
-  showLoad(true);
+function fetchData(targetDate, silentFail, isBackground) {
+  const mySeq = ++FETCH_SEQ;
+  const myVer = DATA_VERSION;
+
+  if (isBackground) {
+    BG_REFRESHING = true;
+    updateHeaderSyncPill();
+  } else {
+    showLoad(true);
+  }
+
   gasRun()
     .withSuccessHandler(res => {
-      showLoad(false);
-      localStorage.setItem('yl_att_auth', JSON.stringify(AUTH));
+      if (isBackground) {
+        BG_REFRESHING = false;
+        updateHeaderSyncPill();
+      } else {
+        showLoad(false);
+      }
+
+      // 더 최신 요청이 있었거나, 백그라운드 로딩 중 사용자가 이미 서버 반영 작업을 완료했다면 구 응답 무시
+      if (mySeq !== FETCH_SEQ) return;
+      if (isBackground && myVer !== DATA_VERSION) return;
+
+      localStorage.setItem(STORAGE_KEYS.AUTH, JSON.stringify(AUTH));
       const prevDate = STATE ? STATE.targetDate : '';
-      STATE = res;
+
+      CONFIRMED_STATE = deepClone(res);
+      saveStateCache(AUTH, CONFIRMED_STATE);
+
+      if (OP_QUEUE.length > 0) {
+        replayOptimisticState();
+      } else {
+        STATE = deepClone(res);
+      }
+
       if (prevDate && prevDate !== STATE.targetDate) {
         CAL_SYNC_RESULT = null;
+        SCHED_TO_ADD = new Set();
+        ATT_SELECTED = new Set();
+        EXTRA_TEACHER_IDS = new Set();
+        EXTRA_ADMIN_ATT_IDS = new Set();
+      } else if (!isBackground) {
+        SCHED_TO_ADD = new Set();
+        ATT_SELECTED = new Set();
+        EXTRA_TEACHER_IDS = new Set();
+        EXTRA_ADMIN_ATT_IDS = new Set();
       }
-      SCHED_TO_ADD = new Set();
-      ATT_SELECTED = new Set();
-      EXTRA_TEACHER_IDS = new Set();
-      EXTRA_ADMIN_ATT_IDS = new Set();
+
       renderApp();
     })
     .withFailureHandler(err => {
-      showLoad(false);
-      if (silentFail) { localStorage.removeItem('yl_att_auth'); return; }
+      if (isBackground) {
+        BG_REFRESHING = false;
+        updateHeaderSyncPill();
+      } else {
+        showLoad(false);
+      }
+      if (silentFail) {
+        if (!isBackground) {
+          localStorage.removeItem(STORAGE_KEYS.AUTH);
+          clearAllStateCaches();
+          loadLoginTeachers(false);
+        } else {
+          toast('최신 데이터 연결 지연 (캐시 화면 표시 중)');
+        }
+        return;
+      }
       alert(err.message);
     })
     .loginAndLoad(AUTH, targetDate);
@@ -890,8 +1217,10 @@ function fetchData(targetDate, silentFail) {
 
 function reloadWithDate(dateStr) {
   if (!dateStr) return;
-  CAL_SYNC_RESULT = null;
-  fetchData(dateStr, false);
+  runAfterQueue(() => {
+    CAL_SYNC_RESULT = null;
+    fetchData(dateStr, false, false);
+  });
 }
 
 function goTodayDate() {
@@ -903,59 +1232,63 @@ function goTodayDate() {
 
 function runNotionSync() {
   if (!STATE || STATE.user.role !== 'admin') return;
-  showLoad(true, '🔄 노션 전체 동기화 중... (원생·캘린더·수납·미납DB)');
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res.payload;
-      SCHED_TO_ADD = new Set();
-      ATT_SELECTED = new Set();
+  runAfterQueue(() => {
+    showLoad(true, '🔄 노션 전체 동기화 중... (원생·캘린더·수납·미납DB)');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res.payload);
+        SCHED_TO_ADD = new Set();
+        ATT_SELECTED = new Set();
 
-      const s = res.students || {};
-      const c = res.charges || {};
-      const u = res.unpaid || {};
-      const timeTxt = (res.syncedAt || '').slice(11, 16);
+        const s = res.students || {};
+        const c = res.charges || {};
+        const u = res.unpaid || {};
+        const timeTxt = (res.syncedAt || '').slice(11, 16);
 
-      LAST_NOTION_SYNC_HTML =
-        `<b>✅ 최근 동기화: ${esc(res.syncedAt)}</b><br>` +
-        `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명 (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})<br>` +
-        `• 신규생 캘린더 오후 1시 자동생성: ${s.calCreatedCount || 0}명<br>` +
-        `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건<br>` +
-        `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건`;
+        LAST_NOTION_SYNC_HTML =
+          `<b>✅ 최근 동기화: ${esc(res.syncedAt)}</b><br>` +
+          `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명 (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})<br>` +
+          `• 신규생 캘린더 오후 1시 자동생성: ${s.calCreatedCount || 0}명<br>` +
+          `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건<br>` +
+          `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건`;
 
-      renderApp();
-      toast('노션 전체 동기화 완료!');
-      alert(
-        `✅ 노션 전체 동기화 완료 (${timeTxt})\n\n` +
-        `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명\n` +
-        `  (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})\n` +
-        `• 신규생 캘린더 자동생성: ${s.calCreatedCount || 0}명\n` +
-        `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건\n` +
-        `• 노션 미납 현황 DB: ${u.count || 0}건`
-      );
-    })
-    .withFailureHandler(err => {
-      showLoad(false);
-      alert('노션 동기화 오류:\n' + (err.message || err));
-    })
-    .runNotionSyncFromApp(AUTH, STATE.targetDate);
+        renderApp();
+        toast('노션 전체 동기화 완료!');
+        alert(
+          `✅ 노션 전체 동기화 완료 (${timeTxt})\n\n` +
+          `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명\n` +
+          `  (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})\n` +
+          `• 신규생 캘린더 자동생성: ${s.calCreatedCount || 0}명\n` +
+          `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건\n` +
+          `• 노션 미납 현황 DB: ${u.count || 0}건`
+        );
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert('노션 동기화 오류:\n' + (err.message || err));
+      })
+      .runNotionSyncFromApp(AUTH, STATE.targetDate);
+  });
 }
 
 function refreshNotionUnpaidOnly() {
   if (!STATE || STATE.user.role !== 'admin') return;
-  showLoad(true, '🔄 노션 미납 현황 DB 대조 목록 불러오는 중...');
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res.payload;
-      toast(`노션 미납 현황 동기화 완료 (미수납 ${res.count}건)`);
-      renderApp();
-    })
-    .withFailureHandler(err => {
-      showLoad(false);
-      alert('노션 미납 현황 동기화 오류:\n' + (err.message || err));
-    })
-    .syncNotionUnpaidOnly(AUTH, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true, '🔄 노션 미납 현황 DB 대조 목록 불러오는 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res.payload);
+        toast(`노션 미납 현황 동기화 완료 (미수납 ${res.count}건)`);
+        renderApp();
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert('노션 미납 현황 동기화 오류:\n' + (err.message || err));
+      })
+      .syncNotionUnpaidOnly(AUTH, STATE.targetDate);
+  });
 }
 
 function registerToNotionUnpaid(sid, defaultDate, defaultHint) {
@@ -968,24 +1301,27 @@ function registerToNotionUnpaid(sid, defaultDate, defaultHint) {
   );
   if (roundInput === null) return;
 
-  showLoad(true, `[${stu.name}] 노션 미납 현황 DB 등록 중...`);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res.payload;
-      toast(res.message || '노션 미납 등록 완료!');
-      renderApp();
-    })
-    .withFailureHandler(err => {
-      showLoad(false);
-      alert('노션 등록 오류:\n' + (err.message || err));
-    })
-    .sendStudentToNotionUnpaid(AUTH, sid, dt, roundInput.trim(), STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true, `[${stu.name}] 노션 미납 현황 DB 등록 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res.payload);
+        toast(res.message || '노션 미납 등록 완료!');
+        renderApp();
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert('노션 등록 오류:\n' + (err.message || err));
+      })
+      .sendStudentToNotionUnpaid(AUTH, sid, dt, roundInput.trim(), STATE.targetDate);
+  });
 }
 
 /* ================= 화면 렌더링 ================= */
 
 function renderApp() {
+  if (!STATE) return;
   document.getElementById('view-login').style.display = 'none';
   document.getElementById('view-app').style.display = 'block';
 
@@ -993,6 +1329,7 @@ function renderApp() {
   document.getElementById('hdr-title').textContent = isAdmin ? '와이엘 출석부 (운영자)' : `와이엘 출석부 (${STATE.user.name} 강사)`;
   document.getElementById('hdr-sub').textContent = `오늘 ${STATE.today} (${getWeekdayKor(STATE.today)})`;
   document.getElementById('btn-hdr-notion').style.display = isAdmin ? 'inline-block' : 'none';
+  updateHeaderSyncPill();
 
   document.getElementById('panel-teacher').style.display = isAdmin ? 'none' : 'block';
   document.getElementById('panel-admin').style.display = isAdmin ? 'block' : 'none';
@@ -1120,17 +1457,19 @@ function submitBatchAttendance() {
     }
   }
 
-  showLoad(true, `${ids.length}명 일괄 출석 저장 중...`);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      ATT_SELECTED.clear();
-      STATE = res;
-      toast(`${ids.length}명 [${status}] 일괄 처리 완료!`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .saveAttendanceBatch(AUTH, { date: STATE.targetDate, studentIds: ids, status, memo });
+  runAfterQueue(() => {
+    showLoad(true, `${ids.length}명 일괄 출석 저장 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        ATT_SELECTED.clear();
+        applyServerState(res);
+        toast(`${ids.length}명 [${status}] 일괄 처리 완료!`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .saveAttendanceBatch(AUTH, { date: STATE.targetDate, studentIds: ids, status, memo });
+  });
 }
 
 function renderAttendanceCard(s, showTeacherMeta) {
@@ -1209,41 +1548,78 @@ function addExtraStudentToTeacherView() {
   renderTeacherPanel();
 }
 
+/** 즉시 반영 + 순차 대기열 + 실패 시 자동 롤백 */
 function markAttendance(studentId, status, presetMemo) {
+  const stu = (STATE.students || []).find(s => s.id === studentId);
+  const stuName = stu ? stu.name : studentId;
   const existingMemo = (STATE.dayRecords[studentId] && STATE.dayRecords[studentId].memo) || presetMemo || '';
   let memo = existingMemo;
+
   if (status.includes('결석') || status.includes('0.5') || status.includes('1.5') || status.includes('2회')) {
     const input = prompt(`[${status}] 간단한 사유/메모가 있다면 입력해 주세요 (없으면 바로 확인):`, existingMemo);
     if (input === null) return;
     memo = input.trim();
   }
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      ATT_SELECTED.delete(studentId);
-      STATE = res;
-      toast(`${status} 저장 완료`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .saveAttendance(AUTH, { date: STATE.targetDate, studentId, status, memo });
+
+  ATT_SELECTED.delete(studentId);
+  const targetDt = STATE.targetDate;
+
+  enqueueOptimisticOp({
+    type: 'markAtt',
+    date: targetDt,
+    studentId: studentId,
+    status: status,
+    memo: memo,
+    label: `${stuName} ${status}`,
+    successToast: '저장 완료',
+    run: (ok, fail) => {
+      gasRun()
+        .withSuccessHandler(ok)
+        .withFailureHandler(fail)
+        .saveAttendance(AUTH, { date: targetDt, studentId, status, memo });
+    }
+  });
 }
 
 function removeAttendance(studentId, dateOverride) {
   const targetDt = dateOverride || STATE.targetDate;
   if (!confirm(`[${targetDt}] 출석 체크를 취소할까요?`)) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('출석 체크가 취소되었습니다.');
-      renderApp();
-      if (dateOverride) closeModal('modal-hist');
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .cancelAttendance(AUTH, targetDt, studentId);
+
+  // 이력 모달에서 다른 날짜 기록을 취소할 때는 기존처럼 서버 확인 후 모달 닫기
+  if (dateOverride) {
+    runAfterQueue(() => {
+      showLoad(true);
+      gasRun()
+        .withSuccessHandler(res => {
+          showLoad(false);
+          applyServerState(res);
+          toast('출석 체크가 취소되었습니다.');
+          renderApp();
+          closeModal('modal-hist');
+        })
+        .withFailureHandler(err => { showLoad(false); alert(err.message); })
+        .cancelAttendance(AUTH, targetDt, studentId);
+    });
+    return;
+  }
+
+  // 현재 날짜 출석 취소는 즉시 반영 + 순차 대기열 + 자동 롤백
+  const stu = (STATE.students || []).find(s => s.id === studentId);
+  const stuName = stu ? stu.name : studentId;
+
+  enqueueOptimisticOp({
+    type: 'cancelAtt',
+    date: targetDt,
+    studentId: studentId,
+    label: `${stuName} 출석 취소`,
+    successToast: '출석 취소 저장 완료',
+    run: (ok, fail) => {
+      gasRun()
+        .withSuccessHandler(ok)
+        .withFailureHandler(fail)
+        .cancelAttendance(AUTH, targetDt, studentId);
+    }
+  });
 }
 
 /* ================= 운영자 화면 ================= */
@@ -1300,11 +1676,9 @@ function renderAdminAlerts() {
     const schedCnt = pendingDates.length;
     const projRem = round1(s.remaining - schedCnt);
 
-    // A안: 현재 이미 0회 이하이거나, 배정된 미래 수업까지 반영했을 때 -1회 이하(미납 진입)가 되는 학생
     if (s.remaining <= 0 || (schedCnt > 0 && projRem <= -1)) {
       overdue.push({ stu: s, pendingDates, projRem });
     } else if (s.remaining > 0 && schedCnt > 0 && projRem <= 0.5) {
-      // 예정 배정 수업까지 반영했을 때 마지막 회차(잔여 0~0.5회, 또는 0.5잔여에 1회 배정)에 도달하는 학생
       lastClass.push({ stu: s, pendingDates, projRem });
     }
   });
@@ -1321,7 +1695,6 @@ function renderAdminAlerts() {
     .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))
     .map(s => ({ stu: s, pendingDates: pendingMap[s.id] || [] }));
 
-  // 중복 제외 전체 대상 학생 및 노션 미납 DB 매칭 대조
   const uniqueAlertMap = new Map();
   [...overdue, ...lastClass, ...expiring].forEach(item => {
     if (!uniqueAlertMap.has(item.stu.id)) uniqueAlertMap.set(item.stu.id, item.stu);
@@ -1407,7 +1780,6 @@ function renderAdminAlerts() {
       </div>`).join('');
   }
 
-  // 1. 미납 진행 중
   html += `<div class="section-title"><span class="section-title-left">🔴 미납 진행 중 (${overdue.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">잔여 0회 이하 · 배정 포함 미납</span></span></div>`;
   if (!overdue.length) {
     html += `<div class="card empty">미납 진행 중인 학생이 없습니다 👏</div>`;
@@ -1438,7 +1810,6 @@ function renderAdminAlerts() {
     }).join('');
   }
 
-  // 2. 마지막 회차
   html += `<div class="section-title"><span class="section-title-left">🟡 마지막 회차 (${lastClass.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">예정 배정 반영 시 마지막 회차 도달</span></span></div>`;
   if (!lastClass.length) {
     html += `<div class="card empty">예정 배정 기준으로 마지막 회차에 도달하는 학생이 없습니다.</div>`;
@@ -1466,7 +1837,6 @@ function renderAdminAlerts() {
     }).join('');
   }
 
-  // 3. 1개월 기간 만료·임박
   html += `<div class="section-title"><span class="section-title-left">🟣 1개월 기간 만료·임박 (${expiring.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">만료 후 첫 수업 시 새 1회차·보강 이월</span></span></div>`;
   if (!expiring.length) {
     html += `<div class="card empty">기간이 만료되었거나 임박한 학생이 없습니다.</div>`;
@@ -1504,7 +1874,6 @@ function renderAdminAlerts() {
     }).join('');
   }
 
-  // 4. 역방향 대조: 노션 미납 DB에는 있는데 출석부 위 3개 목록에 없는 학생
   if (notionOnly.length > 0) {
     html += `<div class="section-title"><span class="section-title-left">📘 노션 미납 DB에만 있는 학생 (${notionOnly.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">출석부 잔여 여유·배정 전·수납체크 확인</span></span></div>`;
     html += notionOnly.map(u => {
@@ -1536,16 +1905,18 @@ function confirmWithdrawKeep(sid) {
   if (!stu) return;
   const msg = `[${stu.name}] 퇴원(회차 보관) 확정하시겠습니까?\n\n• 남은 ${stu.remaining}회차가 보관되어, 추후 재등록 시 1클릭으로 가져올 수 있습니다.`;
   if (!confirm(msg)) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast(`[${stu.name}] 퇴원 확정 (잔여 ${stu.remaining}회 보관)`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .updateStudentStatus(AUTH, sid, '퇴원', STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${stu.name}] 퇴원 확정 (잔여 ${stu.remaining}회 보관)`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .updateStudentStatus(AUTH, sid, '퇴원', STATE.targetDate);
+  });
 }
 
 function confirmWithdrawZero(sid) {
@@ -1553,16 +1924,18 @@ function confirmWithdrawZero(sid) {
   if (!stu) return;
   const msg = `[${stu.name}] 환불·소멸 퇴원 처리하시겠습니까?\n\n• 남은 ${stu.remaining}회차가 자동으로 0회 소멸 처리되고 퇴원 확정됩니다.`;
   if (!confirm(msg)) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast(`[${stu.name}] 0회 소멸 및 퇴원 완료`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .withdrawWithZeroCredits(AUTH, sid, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${stu.name}] 0회 소멸 및 퇴원 완료`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .withdrawWithZeroCredits(AUTH, sid, STATE.targetDate);
+  });
 }
 
 function quickTransfer(fromSid, toSid) {
@@ -1571,16 +1944,18 @@ function quickTransfer(fromSid, toSid) {
   if (!fromStu || !toStu) return;
   const msg = `[${fromStu.name}]의 보관 ${fromStu.remaining}회를 [${toStu.name}] 학생으로 가져오시겠습니까?\n\n• 이전 기록: 0회 정리\n• 현재 기록: +${fromStu.remaining}회 보강 이월`;
   if (!confirm(msg)) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast(`[${toStu.name}] +${fromStu.remaining}회 이월 완료!`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .transferCredits(AUTH, fromSid, toSid, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${toStu.name}] +${fromStu.remaining}회 이월 완료!`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .transferCredits(AUTH, fromSid, toSid, STATE.targetDate);
+  });
 }
 
 function openTransferModal(fromSid) {
@@ -1619,22 +1994,24 @@ function submitTransfer() {
 
 function runCalendarAutoSchedule() {
   if (!STATE || STATE.user.role !== 'admin') return;
-  const dt = STATE.targetDate;
-  showLoad(true, `📆 ${dt} (${getWeekdayKor(dt)}) 강사별 구글 캘린더 스캔 중...`);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res.payload;
-      CAL_SYNC_RESULT = res;
-      SCHED_TO_ADD = new Set();
-      renderApp();
-      toast(`캘린더 자동 배정 완료! (신규 ${res.addedCount}명 / 확인필요 ${res.warnings.length}건)`);
-    })
-    .withFailureHandler(err => {
-      showLoad(false);
-      alert('캘린더 자동 배정 오류:\n' + (err.message || err));
-    })
-    .syncCalendarScheduleForDate(AUTH, dt);
+  runAfterQueue(() => {
+    const dt = STATE.targetDate;
+    showLoad(true, `📆 ${dt} (${getWeekdayKor(dt)}) 강사별 구글 캘린더 스캔 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res.payload);
+        CAL_SYNC_RESULT = res;
+        SCHED_TO_ADD = new Set();
+        renderApp();
+        toast(`캘린더 자동 배정 완료! (신규 ${res.addedCount}명 / 확인필요 ${res.warnings.length}건)`);
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert('캘린더 자동 배정 오류:\n' + (err.message || err));
+      })
+      .syncCalendarScheduleForDate(AUTH, dt);
+  });
 }
 
 function renderCalendarSyncReport() {
@@ -1811,46 +2188,56 @@ function clearScheduleSelection() {
 function submitAddSchedule() {
   if (SCHED_TO_ADD.size === 0) return toast('추가할 학생을 선택해 주세요.');
   const ids = Array.from(SCHED_TO_ADD);
-  showLoad(true, '수업 배정 추가 중...');
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      SCHED_TO_ADD = new Set();
-      toast(`${ids.length}명 수업 배정 추가 완료!`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .addScheduleStudents(AUTH, STATE.targetDate, ids);
+  runAfterQueue(() => {
+    showLoad(true, '수업 배정 추가 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        SCHED_TO_ADD = new Set();
+        toast(`${ids.length}명 수업 배정 추가 완료!`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .addScheduleStudents(AUTH, STATE.targetDate, ids);
+  });
 }
 
+/** 배정 ✕ 즉시 삭제 + 순차 대기열 + 실패 시 자동 롤백 */
 function removeScheduledOne(sid) {
   const stu = STATE.students.find(s => s.id === sid);
   const name = stu ? stu.name : sid;
-  showLoad(true, '배정 취소 중...');
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast(`[${name}] 배정이 취소되었습니다.`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .removeScheduleStudent(AUTH, STATE.targetDate, sid);
+  const targetDt = STATE.targetDate;
+
+  enqueueOptimisticOp({
+    type: 'removeSched',
+    date: targetDt,
+    studentId: sid,
+    label: `${name} 배정 취소`,
+    successToast: `[${name}] 배정 취소 완료`,
+    run: (ok, fail) => {
+      gasRun()
+        .withSuccessHandler(ok)
+        .withFailureHandler(fail)
+        .removeScheduleStudent(AUTH, targetDt, sid);
+    }
+  });
 }
 
 function clearAllScheduled() {
   if (!confirm(`${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)}) 배정된 학생 전체를 취소할까요?\n(이미 체크된 출석 기록은 삭제되지 않습니다.)`)) return;
-  showLoad(true, '전체 배정 취소 중...');
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('해당 날짜 배정이 모두 취소되었습니다.');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .clearScheduleByDate(AUTH, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true, '전체 배정 취소 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('해당 날짜 배정이 모두 취소되었습니다.');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .clearScheduleByDate(AUTH, STATE.targetDate);
+  });
 }
 
 /* --- 탭 3: 운영자 출석 체크 · 변경 · 일괄 처리 --- */
@@ -1981,16 +2368,18 @@ function cycleStatus(sid) {
   if (!stu) return;
   const next = prompt(`[${stu.name}] 현재 상태: ${stu.status}\n변경할 상태를 정확히 입력해 주세요 (재원 / 퇴원예정 / 휴원 / 퇴원):`, stu.status);
   if (!next || !['재원', '퇴원예정', '휴원', '퇴원'].includes(next.trim())) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('상태가 변경되었습니다.');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .updateStudentStatus(AUTH, sid, next.trim(), STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('상태가 변경되었습니다.');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .updateStudentStatus(AUTH, sid, next.trim(), STATE.targetDate);
+  });
 }
 
 /* --- 탭 5: 강사 정산 (기준일 원클릭: 말일=수납횟수 / 지정일=전월 익일~당월 지정일 수업횟수) --- */
@@ -2028,7 +2417,6 @@ function calcSettlePeriod(ymStr, settleDay) {
     const endDay = Math.min(dayNum, curLast);
     const endDate = `${y}-${pad2(m)}-${pad2(endDay)}`;
 
-    // 전월 (기준일 + 1)일부터 당월 기준일까지 (예: 5일 -> 전월 6일 ~ 당월 5일)
     const prevY = m === 1 ? y - 1 : y;
     const prevM = m === 1 ? 12 : m - 1;
     const prevLast = new Date(prevY, prevM, 0).getDate();
@@ -2038,7 +2426,6 @@ function calcSettlePeriod(ymStr, settleDay) {
     return { startDate, endDate, mode: 'lessons' };
   }
 
-  // 기준일 미설정 강사는 당월 1일~말일 수업횟수로 기본 조회
   return {
     startDate: `${y}-${pad2(m)}-01`,
     endDate: `${y}-${pad2(m)}-${pad2(curLast)}`,
@@ -2150,26 +2537,27 @@ function loadSettlement() {
     return toast('시작일과 종료일을 선택해 주세요.');
   }
 
-  const loadingTxt = mode === 'tuition'
-    ? '💳 노션 입출금내역 [수강료] 수납 횟수 집계 중...'
-    : '📋 출석부 수업 횟수 집계 중...';
-  wrap.innerHTML = `<div class="card empty">${loadingTxt}</div>`;
+  runAfterQueue(() => {
+    const loadingTxt = mode === 'tuition'
+      ? '💳 노션 입출금내역 [수강료] 수납 횟수 집계 중...'
+      : '📋 출석부 수업 횟수 집계 중...';
+    wrap.innerHTML = `<div class="card empty">${loadingTxt}</div>`;
 
-  gasRun()
-    .withSuccessHandler(res => {
-      LAST_SETTLE_DATA = res;
-      renderSettlementResult(res);
-    })
-    .withFailureHandler(err => {
-      wrap.innerHTML = `<div class="card empty" style="color:#dc2626;">오류: ${esc(err.message || err)}</div>`;
-    })
-    .getTeacherSettlement(AUTH, teacher, startDate, endDate, mode);
+    gasRun()
+      .withSuccessHandler(res => {
+        LAST_SETTLE_DATA = res;
+        renderSettlementResult(res);
+      })
+      .withFailureHandler(err => {
+        wrap.innerHTML = `<div class="card empty" style="color:#dc2626;">오류: ${esc(err.message || err)}</div>`;
+      })
+      .getTeacherSettlement(AUTH, teacher, startDate, endDate, mode);
+  });
 }
 
 function renderSettlementResult(res) {
   const wrap = document.getElementById('settle-result');
 
-  // ① 말일 기준 강사: 수납 횟수 결과
   if (res.mode === 'tuition') {
     let html = `
       <div class="card" style="background:#f0fdf4; border-color:#bbf7d0;">
@@ -2219,7 +2607,6 @@ function renderSettlementResult(res) {
     return;
   }
 
-  // ② 지정일 기준 강사: 수업 횟수 결과
   let html = `
     <div class="card" style="background:#f8fafc;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -2363,48 +2750,54 @@ function renderHolidayList() {
 }
 
 function syncHolidays() {
-  showLoad(true, '📅 대한민국 공식 공휴일 불러오는 중...');
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res.payload;
-      toast(res.info.message);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .syncHolidaysFromCalendar(AUTH, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true, '📅 대한민국 공식 공휴일 불러오는 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res.payload);
+        toast(res.info.message);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .syncHolidaysFromCalendar(AUTH, STATE.targetDate);
+  });
 }
 
 function submitAddHoliday() {
   const dt = document.getElementById('hol-add-date').value;
   const name = document.getElementById('hol-add-name').value.trim();
   if (!dt) return toast('추가할 날짜를 선택해 주세요.');
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      document.getElementById('hol-add-date').value = '';
-      document.getElementById('hol-add-name').value = '';
-      STATE = res;
-      toast('휴원일이 추가되었습니다.');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .addManualHoliday(AUTH, dt, name || '임시 휴원일', STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        document.getElementById('hol-add-date').value = '';
+        document.getElementById('hol-add-name').value = '';
+        applyServerState(res);
+        toast('휴원일이 추가되었습니다.');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .addManualHoliday(AUTH, dt, name || '임시 휴원일', STATE.targetDate);
+  });
 }
 
 function removeHoliday(dt) {
   if (!confirm(`[${dt}] 공휴일/휴원일을 목록에서 삭제할까요?`)) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('삭제되었습니다.');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .deleteHoliday(AUTH, dt, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('삭제되었습니다.');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .deleteHoliday(AUTH, dt, STATE.targetDate);
+  });
 }
 
 function renderStaffList() {
@@ -2508,22 +2901,24 @@ function submitStaff() {
   if (!pin) return toast('PIN 번호를 입력해 주세요.');
 
   closeModal('modal-staff');
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      if (res.updatedAdminPin) {
-        AUTH.pin = res.updatedAdminPin;
-        localStorage.setItem('yl_att_auth', JSON.stringify(AUTH));
-        toast('저장 완료! (관리자 PIN이 자동 갱신되었습니다)');
-      } else {
-        toast(row ? '수정되었습니다!' : '새 계정이 추가되었습니다!');
-      }
-      STATE = res.payload;
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .saveStaff(AUTH, { row, roleType, name, pin, memo, settleDay }, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        if (res.updatedAdminPin) {
+          AUTH.pin = res.updatedAdminPin;
+          localStorage.setItem(STORAGE_KEYS.AUTH, JSON.stringify(AUTH));
+          toast('저장 완료! (관리자 PIN이 자동 갱신되었습니다)');
+        } else {
+          toast(row ? '수정되었습니다!' : '새 계정이 추가되었습니다!');
+        }
+        applyServerState(res.payload);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .saveStaff(AUTH, { row, roleType, name, pin, memo, settleDay }, STATE.targetDate);
+  });
 }
 
 function removeStaff(rowNum) {
@@ -2531,16 +2926,18 @@ function removeStaff(rowNum) {
   if (!item) return;
   if (!confirm(`[${item.name}] (${item.roleType}) 계정을 삭제하시겠습니까?\n(기존 출석 기록과 학생 명단은 삭제되지 않습니다.)`)) return;
 
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('삭제되었습니다.');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .deleteStaff(AUTH, rowNum, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('삭제되었습니다.');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .deleteStaff(AUTH, rowNum, STATE.targetDate);
+  });
 }
 
 /* ================= 모달 기능 ================= */
@@ -2552,70 +2949,74 @@ function jumpToAdminAttDate(dateStr) {
 }
 
 function openHistory(sid) {
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      const s = res.student;
-      const isAdmin = STATE && STATE.user && STATE.user.role === 'admin';
-      document.getElementById('mh-title').textContent = `📋 ${s.name}`;
-      let html = `
-        <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
-          <span class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${s.expiryDate ? ` · 기한 ~${s.expiryDate.slice(5)}${extReasonText(s)}` : ''}</span>
-          ${remainBadge(s.remaining, s.status)}
-        </div>
-        <div style="font-weight:700; margin:10px 0 6px;">📅 날짜별 출석 기록 (${res.attendance.length}건)</div>`;
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        const s = res.student;
+        const isAdmin = STATE && STATE.user && STATE.user.role === 'admin';
+        document.getElementById('mh-title').textContent = `📋 ${s.name}`;
+        let html = `
+          <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
+            <span class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${s.expiryDate ? ` · 기한 ~${s.expiryDate.slice(5)}${extReasonText(s)}` : ''}</span>
+            ${remainBadge(s.remaining, s.status)}
+          </div>
+          <div style="font-weight:700; margin:10px 0 6px;">📅 날짜별 출석 기록 (${res.attendance.length}건)</div>`;
 
-      if (!res.attendance.length) {
-        html += '<div class="empty" style="padding:12px;">아직 출석 기록이 없습니다.</div>';
-      } else {
-        html += res.attendance.map(a => `
-          <div class="hist-row">
-            <div>
-              <b>${a.date} (${getWeekdayKor(a.date)})</b> · ${esc(a.status)}
-              ${a.memo ? `<div class="stu-meta">${esc(a.memo)}</div>` : ''}
-            </div>
-            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-              <span class="badge ${a.deduct > 0 ? 'badge-gray' : 'badge-green'}">${a.deduct > 0 ? '-' + a.deduct + '회' : '미차감'}</span>
-              ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="jumpToAdminAttDate('${esc(a.date)}')">변경</button>` : ''}
-              ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="removeAttendance('${esc(s.id)}', '${esc(a.date)}')">취소</button>` : ''}
-            </div>
-          </div>`).join('');
-      }
+        if (!res.attendance.length) {
+          html += '<div class="empty" style="padding:12px;">아직 출석 기록이 없습니다.</div>';
+        } else {
+          html += res.attendance.map(a => `
+            <div class="hist-row">
+              <div>
+                <b>${a.date} (${getWeekdayKor(a.date)})</b> · ${esc(a.status)}
+                ${a.memo ? `<div class="stu-meta">${esc(a.memo)}</div>` : ''}
+              </div>
+              <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                <span class="badge ${a.deduct > 0 ? 'badge-gray' : 'badge-green'}">${a.deduct > 0 ? '-' + a.deduct + '회' : '미차감'}</span>
+                ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="jumpToAdminAttDate('${esc(a.date)}')">변경</button>` : ''}
+                ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="removeAttendance('${esc(s.id)}', '${esc(a.date)}')">취소</button>` : ''}
+              </div>
+            </div>`).join('');
+        }
 
-      html += `<div style="font-weight:700; margin:16px 0 6px;">💳 결제(회차 충전) 기록 (${res.charges.length}건)</div>`;
-      if (!res.charges.length) {
-        html += `<div class="empty" style="padding:12px;">충전 기록 없음 (초기 잔여: ${s.initCredits}회)</div>`;
-      } else {
-        html += res.charges.map(c => `
-          <div class="hist-row">
-            <div>
-              <b>${c.date}</b> ${c.memo ? '· ' + esc(c.memo) : ''}
-            </div>
-            <span class="badge ${c.amount >= 0 ? 'badge-green' : 'badge-red'}">${c.amount >= 0 ? '+' + c.amount : c.amount}회</span>
-          </div>`).join('');
-      }
+        html += `<div style="font-weight:700; margin:16px 0 6px;">💳 결제(회차 충전) 기록 (${res.charges.length}건)</div>`;
+        if (!res.charges.length) {
+          html += `<div class="empty" style="padding:12px;">충전 기록 없음 (초기 잔여: ${s.initCredits}회)</div>`;
+        } else {
+          html += res.charges.map(c => `
+            <div class="hist-row">
+              <div>
+                <b>${c.date}</b> ${c.memo ? '· ' + esc(c.memo) : ''}
+              </div>
+              <span class="badge ${c.amount >= 0 ? 'badge-green' : 'badge-red'}">${c.amount >= 0 ? '+' + c.amount : c.amount}회</span>
+            </div>`).join('');
+        }
 
-      document.getElementById('mh-body').innerHTML = html;
-      document.getElementById('modal-hist').classList.add('open');
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .getStudentHistory(AUTH, sid);
+        document.getElementById('mh-body').innerHTML = html;
+        document.getElementById('modal-hist').classList.add('open');
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .getStudentHistory(AUTH, sid);
+  });
 }
 
 function quickCharge(sid, amt) {
   const stu = STATE.students.find(s => s.id === sid);
   if (!confirm(`[${stu.name}] 수납 완료 처리(+${amt}회 충전) 하시겠습니까?`)) return;
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast(`+${amt}회 충전 완료!`);
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .chargeCredits(AUTH, { studentId: sid, amount: amt, payDate: STATE.today, memo: '빠른 수납 충전' }, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`+${amt}회 충전 완료!`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .chargeCredits(AUTH, { studentId: sid, amount: amt, payDate: STATE.today, memo: '빠른 수납 충전' }, STATE.targetDate);
+  });
 }
 
 function openChargeModal(sid) {
@@ -2640,16 +3041,18 @@ function submitCharge() {
   const memo = document.getElementById('mc-memo').value.trim();
   if (!amount || Number(amount) === 0) return toast('충전할 회차를 입력해 주세요.');
   closeModal('modal-charge');
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('회차가 충전되었습니다!');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .chargeCredits(AUTH, { studentId: CHARGE_TARGET_ID, amount, payDate, memo }, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('회차가 충전되었습니다!');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .chargeCredits(AUTH, { studentId: CHARGE_TARGET_ID, amount, payDate, memo }, STATE.targetDate);
+  });
 }
 
 function openAddStudentModal() {
@@ -2677,16 +3080,18 @@ function submitAddStudent() {
     memo: document.getElementById('ns-memo').value.trim()
   };
   closeModal('modal-add-stu');
-  showLoad(true);
-  gasRun()
-    .withSuccessHandler(res => {
-      showLoad(false);
-      STATE = res;
-      toast('신규 학생이 등록되었습니다!');
-      renderApp();
-    })
-    .withFailureHandler(err => { showLoad(false); alert(err.message); })
-    .addStudent(AUTH, data, STATE.targetDate);
+  runAfterQueue(() => {
+    showLoad(true);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('신규 학생이 등록되었습니다!');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .addStudent(AUTH, data, STATE.targetDate);
+  });
 }
 </script>
 </body>
