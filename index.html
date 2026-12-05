@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="와이엘 출석부">
 <meta name="theme-color" content="#0f172a">
@@ -39,10 +40,14 @@
   .header-sub { font-size: 12px; color: #94a3b8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .header-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
   .sync-pill {
-    display: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
-    background: rgba(59,130,246,0.28); color: #bfdbfe; white-space: nowrap;
+    display: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+    background: rgba(59,130,246,0.28); color: #bfdbfe; white-space: nowrap; border: none;
   }
   .sync-pill.saving { background: rgba(245,158,11,0.28); color: #fde68a; }
+  .sync-pill.paused {
+    background: rgba(239,68,68,0.35); color: #fecaca; cursor: pointer;
+    box-shadow: 0 0 0 1px rgba(248,113,113,0.45);
+  }
   .btn-logout {
     background: rgba(255,255,255,0.15); color: #fff; border: none; border-radius: 6px;
     padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
@@ -346,7 +351,7 @@
       <h1 id="hdr-title">와이엘 출석부</h1>
       <div class="header-sub">
         <span id="hdr-sub"></span>
-        <span id="hdr-sync-pill" class="sync-pill"></span>
+        <button id="hdr-sync-pill" type="button" class="sync-pill" onclick="retryPausedQueue()"></button>
       </div>
     </div>
     <div class="header-actions">
@@ -672,8 +677,11 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbzYZrQ2KhA7VV84IuwW1V0V
 const STORAGE_KEYS = {
   AUTH: 'yl_att_auth',
   TEACHERS: 'yl_att_teachers_v1',
-  STATE_PREFIX: 'yl_att_state_v2:'
+  STATE_PREFIX: 'yl_att_state_v2:',
+  QUEUE_PREFIX: 'yl_att_queue_v1:'
 };
+
+const QUEUE_EXPIRE_MS = 7 * 24 * 60 * 60 * 1000; // 미전송 기록 최대 7일 보관
 
 /** 쿠키 없이(credentials: 'omit') Apps Script API와 통신해 다중 구글 계정 충돌을 원천 차단 */
 function gasRun() {
@@ -705,7 +713,9 @@ function gasRun() {
       .catch(err => {
         const msg = (err && err.message) ? err.message : String(err);
         if (msg.indexOf('Failed to fetch') !== -1 || msg.indexOf('Load failed') !== -1 || msg.indexOf('NetworkError') !== -1) {
-          failCb(new Error('서버에 연결할 수 없습니다. 인터넷 연결과 Apps Script 배포 권한([모든 사용자]) 및 새 버전 배포 여부를 확인해 주세요.'));
+          const netErr = new Error('서버에 연결할 수 없습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+          netErr.isNetwork = true;
+          failCb(netErr);
         } else {
           failCb(err instanceof Error ? err : new Error(msg));
         }
@@ -745,9 +755,11 @@ let CAL_SYNC_RESULT = null;
 let LAST_SERVER_SYNC_MS = 0;
 let LAST_SERVER_SYNC_TIME = '';
 
-// 순차 대기열 · 백그라운드 최신화 충돌 방지 상태
+// 영구 보관 순차 대기열 · 백그라운드 최신화 충돌 방지 상태
 let OP_QUEUE = [];
 let OP_RUNNING = false;
+let OP_PAUSED = false;
+let PAGE_UNLOADING = false;
 let AFTER_QUEUE_CBS = [];
 let BG_REFRESHING = false;
 let DATA_VERSION = 0;
@@ -821,7 +833,11 @@ function showLoad(on, msg) {
 function updateHeaderSyncPill() {
   const el = document.getElementById('hdr-sync-pill');
   if (!el) return;
-  if (OP_QUEUE.length > 0) {
+  if (OP_QUEUE.length > 0 && OP_PAUSED) {
+    el.textContent = `⚠️ 미전송 ${OP_QUEUE.length}건 (눌러서 재시도)`;
+    el.className = 'sync-pill paused';
+    el.style.display = 'inline-block';
+  } else if (OP_QUEUE.length > 0) {
     el.textContent = OP_QUEUE.length === 1 ? '💾 저장 중...' : `💾 저장 중 (${OP_QUEUE.length}건)...`;
     el.className = 'sync-pill saving';
     el.style.display = 'inline-block';
@@ -910,12 +926,20 @@ function fmtMD(dateStr) {
   return `${dateStr.slice(5)}(${getWeekdayKor(dateStr)})`;
 }
 
-/* ================= 로컬 캐시 & 부분 경량 응답 병합 ================= */
+/* ================= 로컬 캐시 · 미전송 대기열 영구 보관 · 부분 응답 병합 ================= */
 
-function getAccountCacheKey(authObj) {
+function getAccountId(authObj) {
   const role = (authObj && authObj.role) || 'teacher';
   const name = role === 'admin' ? 'admin' : String((authObj && authObj.name) || '').trim();
-  return `${STORAGE_KEYS.STATE_PREFIX}${role}:${name}`;
+  return `${role}:${name}`;
+}
+
+function getAccountCacheKey(authObj) {
+  return `${STORAGE_KEYS.STATE_PREFIX}${getAccountId(authObj)}`;
+}
+
+function getAccountQueueKey(authObj) {
+  return `${STORAGE_KEYS.QUEUE_PREFIX}${getAccountId(authObj)}`;
 }
 
 function saveStateCache(authObj, payload) {
@@ -937,7 +961,6 @@ function loadStateCache(authObj) {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.payload) return null;
-    // 오늘 날짜와 일치하는 캐시만 즉시 표시 (날짜가 바뀐 경우 어제 화면 스침 방지)
     if (parsed.payload.today !== getLocalTodayKST()) return null;
     return parsed.payload;
   } catch (e) {
@@ -951,6 +974,44 @@ function clearAllStateCaches() {
       if (k.startsWith(STORAGE_KEYS.STATE_PREFIX)) localStorage.removeItem(k);
     });
   } catch (e) {}
+}
+
+function saveOpQueue() {
+  try {
+    if (!AUTH || !AUTH.pin) return;
+    const key = getAccountQueueKey(AUTH);
+    if (!OP_QUEUE.length) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(OP_QUEUE));
+  } catch (e) {}
+}
+
+function loadOpQueue(authObj) {
+  try {
+    if (!authObj || !authObj.pin) return [];
+    const key = getAccountQueueKey(authObj);
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    const valid = parsed.filter(op =>
+      op &&
+      ['markAtt', 'cancelAtt', 'removeSched'].includes(op.type) &&
+      op.date &&
+      op.studentId &&
+      (!op.createdAt || (now - op.createdAt) < QUEUE_EXPIRE_MS)
+    );
+    if (valid.length !== parsed.length) {
+      if (valid.length > 0) localStorage.setItem(key, JSON.stringify(valid));
+      else localStorage.removeItem(key);
+    }
+    return valid;
+  } catch (e) {
+    return [];
+  }
 }
 
 /** Code.gs 단건/일괄 경량 응답(partial)을 CONFIRMED_STATE에 정확히 병합 */
@@ -1003,14 +1064,77 @@ function applyServerState(payload) {
   saveStateCache(AUTH, CONFIRMED_STATE);
 }
 
-/* ================= 즉시 반영 UI · 순차 대기열 · 자동 롤백 엔진 ================= */
+/* ================= 즉시 반영 UI · 영구 대기열 · 자동 복구/재시도 엔진 ================= */
 
 window.addEventListener('beforeunload', function(e) {
   if (OP_QUEUE.length > 0) {
+    PAGE_UNLOADING = true;
+    saveOpQueue();
     e.preventDefault();
-    e.returnValue = '출석/배정 변경 사항을 서버에 저장 중입니다. 잠시만 기다려 주세요.';
+    e.returnValue = '출석/배정 변경 사항을 서버에 저장 중입니다. 창을 닫아도 다음 접속 시 자동 저장됩니다.';
   }
 });
+
+window.addEventListener('pagehide', function() {
+  if (OP_QUEUE.length > 0) {
+    PAGE_UNLOADING = true;
+    saveOpQueue();
+  }
+});
+
+window.addEventListener('pageshow', function() {
+  PAGE_UNLOADING = false;
+  if (OP_QUEUE.length > 0 && !OP_RUNNING) {
+    OP_PAUSED = false;
+    processOpQueue();
+  }
+});
+
+window.addEventListener('online', function() {
+  if (OP_QUEUE.length > 0 && !OP_RUNNING) {
+    OP_PAUSED = false;
+    toast(`인터넷 연결 복구! 미전송 ${OP_QUEUE.length}건을 자동 저장합니다.`);
+    processOpQueue();
+  }
+});
+
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') {
+    PAGE_UNLOADING = false;
+    if (OP_QUEUE.length > 0 && !OP_RUNNING) {
+      OP_PAUSED = false;
+      processOpQueue();
+    }
+  } else if (OP_QUEUE.length > 0) {
+    saveOpQueue();
+  }
+});
+
+function executeQueueOp(op, ok, fail) {
+  if (op.type === 'markAtt') {
+    gasRun()
+      .withSuccessHandler(ok)
+      .withFailureHandler(fail)
+      .saveAttendance(AUTH, {
+        date: op.date,
+        studentId: op.studentId,
+        status: op.status,
+        memo: op.memo || ''
+      });
+  } else if (op.type === 'cancelAtt') {
+    gasRun()
+      .withSuccessHandler(ok)
+      .withFailureHandler(fail)
+      .cancelAttendance(AUTH, op.date, op.studentId);
+  } else if (op.type === 'removeSched') {
+    gasRun()
+      .withSuccessHandler(ok)
+      .withFailureHandler(fail)
+      .removeScheduleStudent(AUTH, op.date, op.studentId);
+  } else {
+    fail(new Error('알 수 없는 대기열 작업입니다: ' + op.type));
+  }
+}
 
 function replayOptimisticState() {
   if (!CONFIRMED_STATE) return;
@@ -1062,17 +1186,29 @@ function replayOptimisticState() {
   STATE = next;
 }
 
-function enqueueOptimisticOp(op) {
-  OP_QUEUE.push(op);
+function enqueueOptimisticOp(opData) {
+  const item = Object.assign({ createdAt: Date.now() }, opData);
+  OP_QUEUE.push(item);
+  OP_PAUSED = false;
+  saveOpQueue();
   replayOptimisticState();
   updateHeaderSyncPill();
   renderApp();
   processOpQueue();
 }
 
+function retryPausedQueue() {
+  if (!OP_QUEUE.length || OP_RUNNING) return;
+  OP_PAUSED = false;
+  toast(`미전송 ${OP_QUEUE.length}건 저장을 다시 시도합니다...`);
+  processOpQueue();
+}
+
 function processOpQueue() {
   if (OP_RUNNING) return;
   if (OP_QUEUE.length === 0) {
+    OP_PAUSED = false;
+    saveOpQueue();
     updateHeaderSyncPill();
     if (AFTER_QUEUE_CBS.length > 0) {
       const cbs = AFTER_QUEUE_CBS.splice(0);
@@ -1083,20 +1219,22 @@ function processOpQueue() {
   }
 
   OP_RUNNING = true;
+  OP_PAUSED = false;
   updateHeaderSyncPill();
   const op = OP_QUEUE[0];
 
   const onSuccess = (serverPayload) => {
     OP_QUEUE.shift();
+    saveOpQueue();
     DATA_VERSION++;
     if (serverPayload) {
       if (serverPayload.partial && CONFIRMED_STATE) {
         mergePartialIntoState(CONFIRMED_STATE, serverPayload);
-      } else {
+      } else if (!serverPayload.partial) {
         CONFIRMED_STATE = deepClone(serverPayload);
         markServerSynced();
       }
-      saveStateCache(AUTH, CONFIRMED_STATE);
+      if (CONFIRMED_STATE) saveStateCache(AUTH, CONFIRMED_STATE);
     }
     replayOptimisticState();
     OP_RUNNING = false;
@@ -1109,9 +1247,28 @@ function processOpQueue() {
   };
 
   const onFailure = (err) => {
-    OP_QUEUE.shift(); // 실패한 항목만 제거하고 나머지 정상 대기열 재적용 -> 자동 롤백
-    replayOptimisticState();
     OP_RUNNING = false;
+    const isNetErr = Boolean(err && err.isNetwork) || !navigator.onLine;
+
+    // 창을 닫거나 새로고침하는 순간 끊긴 요청 또는 일시적 네트워크 오류는 기록을 지우지 않고 기기에 보관
+    if (PAGE_UNLOADING || isNetErr) {
+      OP_PAUSED = true;
+      saveOpQueue();
+      updateHeaderSyncPill();
+      if (AFTER_QUEUE_CBS.length > 0) {
+        AFTER_QUEUE_CBS = [];
+        showLoad(false);
+      }
+      if (!PAGE_UNLOADING) {
+        toast(`통신이 불안정해 미전송 ${OP_QUEUE.length}건을 기기에 보관 중입니다.`);
+      }
+      return;
+    }
+
+    // 권한·유효성 등 실제 서버 거절 오류만 제거 및 자동 롤백
+    OP_QUEUE.shift();
+    saveOpQueue();
+    replayOptimisticState();
     updateHeaderSyncPill();
     renderApp();
     alert(`⚠️ [${op.label}] 저장에 실패하여 원래 상태로 되돌렸습니다.\n\n사유: ${(err && err.message) || err}`);
@@ -1119,7 +1276,7 @@ function processOpQueue() {
   };
 
   try {
-    op.run(onSuccess, onFailure);
+    executeQueueOp(op, onSuccess, onFailure);
   } catch (e) {
     onFailure(e);
   }
@@ -1133,6 +1290,10 @@ function runAfterQueue(fn) {
   }
   showLoad(true, '이전 변경 사항 저장 완료 대기 중...');
   AFTER_QUEUE_CBS.push(fn);
+  if (OP_PAUSED && !OP_RUNNING) {
+    OP_PAUSED = false;
+    processOpQueue();
+  }
 }
 
 /* ================= 초기화 & 로그인 ================= */
@@ -1172,7 +1333,7 @@ window.onload = function() {
     }
   } catch (e) {}
 
-  // 2) 자동 로그인 정보 확인 (2단 통신 통합 -> 즉시 1회 호출)
+  // 2) 자동 로그인 정보 및 미전송 출석 기록 복구 확인
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.AUTH) || 'null');
@@ -1181,8 +1342,26 @@ window.onload = function() {
   if (saved && saved.pin) {
     AUTH = saved;
     const cachedPayload = loadStateCache(AUTH);
+    const restoredOps = loadOpQueue(AUTH);
+
+    if (restoredOps.length > 0) {
+      OP_QUEUE = restoredOps;
+      if (cachedPayload) {
+        CONFIRMED_STATE = deepClone(cachedPayload);
+        replayOptimisticState();
+        renderApp();
+        toast(`이전 미전송 기록 ${restoredOps.length}건을 자동으로 마저 저장합니다...`);
+        AFTER_QUEUE_CBS.push(() => fetchData(null, true, true));
+        processOpQueue();
+      } else {
+        showLoad(true, `이전 미전송 기록 ${restoredOps.length}건 자동 저장 중...`);
+        AFTER_QUEUE_CBS.push(() => fetchData(null, true, false));
+        processOpQueue();
+      }
+      return;
+    }
+
     if (cachedPayload) {
-      // 0.1초 즉시 화면 표시 후 백그라운드 최신화
       CONFIRMED_STATE = deepClone(cachedPayload);
       STATE = deepClone(cachedPayload);
       renderApp();
@@ -1211,7 +1390,7 @@ function doLogin() {
 }
 
 function doLogout() {
-  runAfterQueue(() => {
+  const performLogout = () => {
     localStorage.removeItem(STORAGE_KEYS.AUTH);
     clearAllStateCaches();
     AUTH = { role: 'teacher', name: '', pin: '' };
@@ -1232,6 +1411,7 @@ function doLogout() {
     LAST_SERVER_SYNC_TIME = '';
     OP_QUEUE = [];
     OP_RUNNING = false;
+    OP_PAUSED = false;
     BG_REFRESHING = false;
     updateHeaderSyncPill();
     document.getElementById('login-pin').value = '';
@@ -1240,7 +1420,18 @@ function doLogout() {
     document.getElementById('view-login').style.display = 'block';
     setRole('teacher');
     loadLoginTeachers(false);
-  });
+  };
+
+  if (OP_QUEUE.length > 0 && OP_PAUSED) {
+    if (!confirm(`아직 서버로 전송되지 않은 기록이 ${OP_QUEUE.length}건 있습니다.\n지금 로그아웃해도 기기에 보관되어, 같은 계정으로 다시 로그인하면 자동 저장됩니다.\n\n로그아웃할까요?`)) {
+      return;
+    }
+    saveOpQueue();
+    performLogout();
+    return;
+  }
+
+  runAfterQueue(performLogout);
 }
 
 function fetchData(targetDate, silentFail, isBackground) {
@@ -1263,7 +1454,6 @@ function fetchData(targetDate, silentFail, isBackground) {
         showLoad(false);
       }
 
-      // 더 최신 요청이 있었거나, 백그라운드 로딩 중 사용자가 이미 서버 반영 작업을 완료했다면 구 응답 무시
       if (mySeq !== FETCH_SEQ) return;
       if (isBackground && myVer !== DATA_VERSION) return;
 
@@ -1273,6 +1463,16 @@ function fetchData(targetDate, silentFail, isBackground) {
       CONFIRMED_STATE = deepClone(res);
       markServerSynced();
       saveStateCache(AUTH, CONFIRMED_STATE);
+
+      // 수동 로그인 직후 이 계정에 남아 있던 미전송 기록이 있다면 자동 복구
+      let needAutoResume = false;
+      if (OP_QUEUE.length === 0) {
+        const restoredOps = loadOpQueue(AUTH);
+        if (restoredOps.length > 0) {
+          OP_QUEUE = restoredOps;
+          needAutoResume = true;
+        }
+      }
 
       if (OP_QUEUE.length > 0) {
         replayOptimisticState();
@@ -1294,6 +1494,11 @@ function fetchData(targetDate, silentFail, isBackground) {
       }
 
       renderApp();
+
+      if (needAutoResume) {
+        toast(`이전 미전송 기록 ${OP_QUEUE.length}건을 자동으로 마저 저장합니다...`);
+        processOpQueue();
+      }
     })
     .withFailureHandler(err => {
       if (isBackground) {
@@ -1715,7 +1920,7 @@ function addExtraStudentToTeacherView() {
   renderTeacherPanel();
 }
 
-/** 즉시 반영 + 순차 대기열 + 실패 시 자동 롤백 */
+/** 즉시 반영 + 기기 영구 보관 순차 대기열 + 실패 시 자동 롤백/재시도 */
 function markAttendance(studentId, status, presetMemo) {
   const stu = (STATE.students || []).find(s => s.id === studentId);
   const stuName = stu ? stu.name : studentId;
@@ -1738,13 +1943,7 @@ function markAttendance(studentId, status, presetMemo) {
     status: status,
     memo: memo,
     label: `${stuName} ${status}`,
-    successToast: '저장 완료',
-    run: (ok, fail) => {
-      gasRun()
-        .withSuccessHandler(ok)
-        .withFailureHandler(fail)
-        .saveAttendance(AUTH, { date: targetDt, studentId, status, memo });
-    }
+    successToast: '저장 완료'
   });
 }
 
@@ -1752,7 +1951,6 @@ function removeAttendance(studentId, dateOverride) {
   const targetDt = dateOverride || STATE.targetDate;
   if (!confirm(`[${targetDt}] 출석 체크를 취소할까요?`)) return;
 
-  // 이력 모달에서 다른 날짜 기록을 취소할 때는 서버 확인 후 모달 닫기
   if (dateOverride) {
     runAfterQueue(() => {
       showLoad(true);
@@ -1770,7 +1968,6 @@ function removeAttendance(studentId, dateOverride) {
     return;
   }
 
-  // 현재 날짜 출석 취소는 즉시 반영 + 순차 대기열 + 자동 롤백
   const stu = (STATE.students || []).find(s => s.id === studentId);
   const stuName = stu ? stu.name : studentId;
 
@@ -1779,13 +1976,7 @@ function removeAttendance(studentId, dateOverride) {
     date: targetDt,
     studentId: studentId,
     label: `${stuName} 출석 취소`,
-    successToast: '출석 취소 저장 완료',
-    run: (ok, fail) => {
-      gasRun()
-        .withSuccessHandler(ok)
-        .withFailureHandler(fail)
-        .cancelAttendance(AUTH, targetDt, studentId);
-    }
+    successToast: '출석 취소 저장 완료'
   });
 }
 
@@ -2382,7 +2573,7 @@ function submitAddSchedule() {
   });
 }
 
-/** 배정 ✕ 즉시 삭제 + 순차 대기열 + 실패 시 자동 롤백 */
+/** 배정 ✕ 즉시 삭제 + 기기 영구 보관 순차 대기열 */
 function removeScheduledOne(sid) {
   const stu = STATE.students.find(s => s.id === sid);
   const name = stu ? stu.name : sid;
@@ -2393,13 +2584,7 @@ function removeScheduledOne(sid) {
     date: targetDt,
     studentId: sid,
     label: `${name} 배정 취소`,
-    successToast: `[${name}] 배정 취소 완료`,
-    run: (ok, fail) => {
-      gasRun()
-        .withSuccessHandler(ok)
-        .withFailureHandler(fail)
-        .removeScheduleStudent(AUTH, targetDt, sid);
-    }
+    successToast: `[${name}] 배정 취소 완료`
   });
 }
 
@@ -2434,14 +2619,12 @@ function renderAdminAttendance() {
 
   const showIds = new Set([...STATE.scheduledIds, ...Object.keys(STATE.dayRecords), ...EXTRA_ADMIN_ATT_IDS]);
 
-  // 해당 날짜 전체(필터 무관) 실시간 현황 집계
   const allDayList = STATE.students
     .filter(s => showIds.has(s.id))
     .sort((a, b) => a.teacher.localeCompare(b.teacher, 'ko') || a.name.localeCompare(b.name, 'ko'));
   const allUnchecked = allDayList.filter(s => !STATE.dayRecords[s.id]);
   const allCheckedCount = allDayList.length - allUnchecked.length;
 
-  // 강사별 미체크 명단 그룹핑
   const uncheckedByTeacher = new Map();
   allUnchecked.forEach(s => {
     const t = s.teacher || '미지정';
