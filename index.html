@@ -777,7 +777,12 @@ const DEDUCT_MAP_CLIENT = {
 };
 
 function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&' + 'amp;')
+    .replace(/</g, '&' + 'lt;')
+    .replace(/>/g, '&' + 'gt;')
+    .replace(/\x22/g, '&' + 'quot;')
+    .replace(/\x27/g, '&' + '#39;');
 }
 
 function deepClone(obj) {
