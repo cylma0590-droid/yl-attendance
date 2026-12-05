@@ -178,10 +178,11 @@
   }
 
   .date-bar {
-    display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
+    display: flex; gap: 6px; align-items: center; margin-bottom: 12px;
     background: #fff; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
   }
-  .date-bar input[type="date"] { flex: 1; padding: 7px 10px; font-size: 14px; }
+  .date-bar input[type="date"] { flex: 1; min-width: 0; padding: 7px 8px; font-size: 14px; }
+  .date-bar .btn-sm { white-space: nowrap; flex-shrink: 0; }
 
   /* 캘린더 동기화 결과 패널 */
   .cal-report {
@@ -363,7 +364,7 @@
   <!-- 강사 전용 화면 -->
   <div id="panel-teacher" class="container" style="display:none;">
     <div class="date-bar">
-      <span style="font-weight:700; font-size:13px;">수업 날짜</span>
+      <span style="font-weight:700; font-size:13px; white-space:nowrap;">수업 날짜</span>
       <input type="date" id="t-date" onchange="reloadWithDate(this.value)">
       <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
     </div>
@@ -396,12 +397,13 @@
       <div id="a-alert-content"></div>
     </div>
 
-    <!-- 탭 2: 수업 배정 (구글 캘린더 자동 배정 + 배정 완료 즉시 X 취소 + 미배정 추가) -->
+    <!-- 탭 2: 수업 배정 (기본값: 내일 · 구글 캘린더 자동 배정 + 배정 완료 즉시 X 취소 + 미배정 추가) -->
     <div id="admin-schedule" style="display:none;">
       <div class="date-bar">
-        <span style="font-weight:700; font-size:13px;">배정할 날짜</span>
-        <input type="date" id="a-sched-date" onchange="reloadWithDate(this.value)">
-        <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
+        <span style="font-weight:700; font-size:13px; white-space:nowrap;">배정 날짜</span>
+        <input type="date" id="a-sched-date" onchange="reloadWithDate(this.value, 'schedule')">
+        <button class="btn btn-outline btn-sm" onclick="goTodayDate('schedule')">오늘</button>
+        <button class="btn btn-outline btn-sm" onclick="goTomorrowDate('schedule')">내일</button>
       </div>
 
       <button class="btn btn-primary" style="margin-bottom:10px; background:#0f172a;" onclick="runCalendarAutoSchedule()">
@@ -434,12 +436,12 @@
       </div>
     </div>
 
-    <!-- 탭 3: 운영자 출석 체크 · 변경 · 실시간 미체크 현황판 -->
+    <!-- 탭 3: 운영자 출석 체크 · 변경 · 실시간 미체크 현황판 (기본값: 오늘) -->
     <div id="admin-att" style="display:none;">
       <div class="date-bar">
-        <span style="font-weight:700; font-size:13px;">출석 날짜</span>
-        <input type="date" id="a-att-date" onchange="reloadWithDate(this.value)">
-        <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
+        <span style="font-weight:700; font-size:13px; white-space:nowrap;">출석 날짜</span>
+        <input type="date" id="a-att-date" onchange="reloadWithDate(this.value, 'att')">
+        <button class="btn btn-outline btn-sm" onclick="goTodayDate('att')">오늘</button>
       </div>
       <div id="a-att-live-summary"></div>
       <div style="display:flex; gap:6px; margin-bottom:10px;">
@@ -741,6 +743,9 @@ let AUTH = { role: 'teacher', name: '', pin: '' };
 let CONFIRMED_STATE = null; // 서버가 최종 확인한 원본 상태
 let STATE = null;           // 화면 표시용 상태 (CONFIRMED_STATE + 대기열 즉시반영)
 let ADMIN_TAB = 'alerts';
+let ADMIN_DATES_INIT_TODAY = ''; // 운영자 탭별 기본 날짜 초기화 기준일
+let ADMIN_SCHED_DATE = '';       // 배정 탭 전용 날짜 (기본: 내일)
+let ADMIN_ATT_DATE = '';         // 출석 탭 전용 날짜 (기본: 오늘)
 let SCHED_TO_ADD = new Set();
 let ATT_SELECTED = new Set();
 let BATCH_ATT_STATUS = '출석';
@@ -822,6 +827,33 @@ function getLocalTimeKST() {
 function markServerSynced() {
   LAST_SERVER_SYNC_MS = Date.now();
   LAST_SERVER_SYNC_TIME = getLocalTimeKST();
+}
+
+function addDaysStr(dateStr, days) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+/** 운영자 배정 탭(기본: 내일)과 출석 탭(기본: 오늘)의 날짜를 독립 초기화·유지 */
+function ensureAdminTabDates() {
+  if (!STATE || !STATE.user || STATE.user.role !== 'admin' || !STATE.today) return;
+  if (ADMIN_DATES_INIT_TODAY !== STATE.today) {
+    ADMIN_DATES_INIT_TODAY = STATE.today;
+    ADMIN_SCHED_DATE = addDaysStr(STATE.today, 1);
+    ADMIN_ATT_DATE = STATE.today;
+  } else {
+    if (!ADMIN_SCHED_DATE) ADMIN_SCHED_DATE = addDaysStr(STATE.today, 1);
+    if (!ADMIN_ATT_DATE) ADMIN_ATT_DATE = STATE.today;
+  }
+}
+
+function getPreferredFetchDate() {
+  if (!STATE || !STATE.user || STATE.user.role !== 'admin') return null;
+  ensureAdminTabDates();
+  if (ADMIN_TAB === 'att') return ADMIN_ATT_DATE;
+  if (ADMIN_TAB === 'schedule') return ADMIN_SCHED_DATE;
+  return STATE.targetDate || null;
 }
 
 function showLoad(on, msg) {
@@ -1351,11 +1383,11 @@ window.onload = function() {
         replayOptimisticState();
         renderApp();
         toast(`이전 미전송 기록 ${restoredOps.length}건을 자동으로 마저 저장합니다...`);
-        AFTER_QUEUE_CBS.push(() => fetchData(null, true, true));
+        AFTER_QUEUE_CBS.push(() => fetchData(getPreferredFetchDate(), true, true));
         processOpQueue();
       } else {
         showLoad(true, `이전 미전송 기록 ${restoredOps.length}건 자동 저장 중...`);
-        AFTER_QUEUE_CBS.push(() => fetchData(null, true, false));
+        AFTER_QUEUE_CBS.push(() => fetchData(getPreferredFetchDate(), true, false));
         processOpQueue();
       }
       return;
@@ -1397,6 +1429,9 @@ function doLogout() {
     CONFIRMED_STATE = null;
     STATE = null;
     ADMIN_TAB = 'alerts';
+    ADMIN_DATES_INIT_TODAY = '';
+    ADMIN_SCHED_DATE = '';
+    ADMIN_ATT_DATE = '';
     SCHED_TO_ADD = new Set();
     ATT_SELECTED = new Set();
     BATCH_ATT_STATUS = '출석';
@@ -1522,8 +1557,14 @@ function fetchData(targetDate, silentFail, isBackground) {
     .loginAndLoad(AUTH, targetDate);
 }
 
-function reloadWithDate(dateStr) {
+function reloadWithDate(dateStr, tabContext) {
   if (!dateStr) return;
+  if (STATE && STATE.user && STATE.user.role === 'admin') {
+    ensureAdminTabDates();
+    const ctx = tabContext || ADMIN_TAB;
+    if (ctx === 'schedule') ADMIN_SCHED_DATE = dateStr;
+    else if (ctx === 'att') ADMIN_ATT_DATE = dateStr;
+  }
   runAfterQueue(() => {
     CAL_SYNC_RESULT = null;
     fetchData(dateStr, false, false);
@@ -1533,14 +1574,22 @@ function reloadWithDate(dateStr) {
 function refreshAttendanceLive() {
   if (!STATE) return;
   runAfterQueue(() => {
-    fetchData(STATE.targetDate, true, true);
+    const dt = (STATE.user && STATE.user.role === 'admin')
+      ? (ADMIN_ATT_DATE || STATE.today)
+      : STATE.targetDate;
+    fetchData(dt, true, true);
     toast('최신 출석 현황을 불러오는 중...');
   });
 }
 
-function goTodayDate() {
+function goTodayDate(tabContext) {
   if (!STATE || !STATE.today) return;
-  reloadWithDate(STATE.today);
+  reloadWithDate(STATE.today, tabContext);
+}
+
+function goTomorrowDate(tabContext) {
+  if (!STATE || !STATE.today) return;
+  reloadWithDate(addDaysStr(STATE.today, 1), tabContext);
 }
 
 /* ================= 노션 전체 동기화 & 미납 DB 단독 새로고침 ================= */
@@ -1650,8 +1699,9 @@ function renderApp() {
   document.getElementById('panel-admin').style.display = isAdmin ? 'block' : 'none';
 
   if (isAdmin) {
-    document.getElementById('a-sched-date').value = STATE.targetDate;
-    document.getElementById('a-att-date').value = STATE.targetDate;
+    ensureAdminTabDates();
+    document.getElementById('a-sched-date').value = ADMIN_SCHED_DATE || STATE.targetDate;
+    document.getElementById('a-att-date').value = ADMIN_ATT_DATE || STATE.targetDate;
 
     const teacherOpts = '<option value="">전체 강사</option>' + STATE.teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
     ['sched-teacher-filter', 'att-teacher-filter'].forEach(id => {
@@ -1999,18 +2049,31 @@ function switchAdminTab(tab) {
   ADMIN_TAB = tab;
   showAdminTabPanel(tab);
 
-  // 출석 탭으로 진입 시 5초 이상 지났으면 강사들이 방금 체크한 내용을 백그라운드로 자동 최신화
-  if (tab === 'att' && prevTab !== 'att' && STATE && OP_QUEUE.length === 0 && !BG_REFRESHING) {
-    if (Date.now() - LAST_SERVER_SYNC_MS > 5000) {
-      fetchData(STATE.targetDate, true, true);
+  if (!STATE || !STATE.user || STATE.user.role !== 'admin') return;
+  ensureAdminTabDates();
+
+  // 배정 탭은 기본 내일(또는 마지막 선택일), 출석 탭은 기본 오늘(또는 마지막 선택일)로 자동 전환
+  if (tab === 'schedule') {
+    const desired = ADMIN_SCHED_DATE || addDaysStr(STATE.today, 1);
+    if (STATE.targetDate !== desired) {
+      runAfterQueue(() => {
+        CAL_SYNC_RESULT = null;
+        fetchData(desired, false, false);
+      });
+    } else if (prevTab !== 'schedule' && BG_REFRESHING && OP_QUEUE.length === 0) {
+      fetchData(desired, true, true);
+    }
+  } else if (tab === 'att') {
+    const desired = ADMIN_ATT_DATE || STATE.today;
+    if (STATE.targetDate !== desired) {
+      runAfterQueue(() => {
+        CAL_SYNC_RESULT = null;
+        fetchData(desired, false, false);
+      });
+    } else if (prevTab !== 'att' && OP_QUEUE.length === 0 && (BG_REFRESHING || (Date.now() - LAST_SERVER_SYNC_MS > 5000))) {
+      fetchData(desired, true, true);
     }
   }
-}
-
-function addDaysStr(dateStr, days) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + days);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
 /* --- 탭 1: 미납 현황 (날짜 무관 전체 배정 산정 A안 + 노션 미납 DB 누락 대조) --- */
@@ -3381,7 +3444,8 @@ function removeStaff(rowNum) {
 function jumpToAdminAttDate(dateStr) {
   closeModal('modal-hist');
   ADMIN_TAB = 'att';
-  reloadWithDate(dateStr);
+  ADMIN_ATT_DATE = dateStr;
+  reloadWithDate(dateStr, 'att');
 }
 
 function openHistory(sid) {
