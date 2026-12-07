@@ -188,6 +188,10 @@
   .cal-report {
     background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px; margin-bottom: 12px;
   }
+  .cal-withdrawn-item {
+    background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 8px 10px;
+    margin-top: 6px; font-size: 12px; line-height: 1.45;
+  }
   .cal-warn-item {
     background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 8px 10px;
     margin-top: 6px; font-size: 12px; line-height: 1.45;
@@ -195,6 +199,20 @@
   .cal-abs-item {
     background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 8px 10px;
     margin-top: 6px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .cal-unpaid-item {
+    background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 7px 10px;
+    margin-top: 6px; font-size: 12px; line-height: 1.45; color: #166534;
+  }
+
+  /* 배정 예정회차 선택 드롭다운 */
+  .sched-cr-sel {
+    width: auto; padding: 4px 6px; font-size: 12px; font-weight: 700;
+    border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155;
+    flex-shrink: 0;
+  }
+  .sched-cr-sel.non-default {
+    background: #f3e8ff; border-color: #c084fc; color: #7e22ce;
   }
 
   /* 강사 원클릭 정산 칩 */
@@ -392,12 +410,12 @@
       <button id="tab-staff" class="nav-tab" onclick="switchAdminTab('staff')">⚙️ 설정</button>
     </div>
 
-    <!-- 탭 1: 미납 현황 (날짜 무관 전체 산정 · 노션 미납현황 DB 자동 대조) -->
+    <!-- 탭 1: 미납 현황 (날짜 무관 전체 예정회차 반영 · 노션 미납현황 DB 원클릭 등록 & 대조) -->
     <div id="admin-alerts">
       <div id="a-alert-content"></div>
     </div>
 
-    <!-- 탭 2: 수업 배정 (기본값: 내일 · 구글 캘린더 자동 배정 + 배정 완료 즉시 X 취소 + 미배정 추가) -->
+    <!-- 탭 2: 수업 배정 (기본값: 내일 · 구글 캘린더 자동 배정 + 예정회차 조절 + 즉시 X 취소 + 미배정 추가) -->
     <div id="admin-schedule" style="display:none;">
       <div class="date-bar">
         <span style="font-weight:700; font-size:13px; white-space:nowrap;">배정 날짜</span>
@@ -679,7 +697,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbzYZrQ2KhA7VV84IuwW1V0V
 const STORAGE_KEYS = {
   AUTH: 'yl_att_auth',
   TEACHERS: 'yl_att_teachers_v1',
-  STATE_PREFIX: 'yl_att_state_v2:',
+  STATE_PREFIX: 'yl_att_state_v3:',
   QUEUE_PREFIX: 'yl_att_queue_v1:'
 };
 
@@ -835,6 +853,49 @@ function addDaysStr(dateStr, days) {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+/** 예정 배정 항목({ date, credits } 또는 구 문자열) 정규화 유틸 */
+function normalizePendingList(rawArr) {
+  if (!Array.isArray(rawArr)) return [];
+  return rawArr
+    .map(item => {
+      if (typeof item === 'string') return { date: item, credits: 1 };
+      if (item && item.date) {
+        const cr = Number(item.credits);
+        return { date: String(item.date), credits: cr > 0 ? round1(cr) : 1 };
+      }
+      return null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function getScheduledCreditsForId(sid) {
+  if (!STATE || !STATE.scheduledCreditsById) return 1;
+  const cr = Number(STATE.scheduledCreditsById[sid]);
+  return cr > 0 ? round1(cr) : 1;
+}
+
+/**
+ * 노션 미납 현황 DB [회차] 자동 계산 (Code.gs와 동일 공식)
+ * - 4회 기준: 4회차 → 1회차 → 2회차 → 3회차 → 4회차(미납) → 1회차 ...
+ * - 8회 기준: 8회차 → 1회차 ~ 7회차 → 8회차(미납) → 1회차 ...
+ * - 0.5회차 진행도 올림해 1회차로 표기 · 만료 등록은 '한달기간끝'
+ */
+function calcNotionUnpaidRoundLabel(stu, projRem, isExpiredMode) {
+  if (isExpiredMode) return '한달기간끝';
+  const def = Math.max(1, Math.round(Number(stu && stu.defaultCredits) || 4));
+  const p = round1(projRem);
+  if (p >= -1e-6) {
+    return `${def}회차`;
+  }
+  const over = Math.ceil(round1(-p) - 1e-6);
+  const pos = ((over - 1) % def) + 1;
+  if (pos === def) {
+    return `${def}회차(미납)`;
+  }
+  return `${pos}회차`;
+}
+
 /** 운영자 배정 탭(기본: 내일)과 출석 탭(기본: 오늘)의 날짜를 독립 초기화·유지 */
 function ensureAdminTabDates() {
   if (!STATE || !STATE.user || STATE.user.role !== 'admin' || !STATE.today) return;
@@ -885,7 +946,7 @@ function updateHeaderSyncPill() {
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg; el.style.display = 'block';
-  clearTimeout(window._t); window._t = setTimeout(() => el.style.display = 'none', 2600);
+  clearTimeout(window._t); window._t = setTimeout(() => el.style.display = 'none', 2800);
 }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
@@ -1003,7 +1064,7 @@ function loadStateCache(authObj) {
 function clearAllStateCaches() {
   try {
     Object.keys(localStorage).forEach(k => {
-      if (k.startsWith(STORAGE_KEYS.STATE_PREFIX)) localStorage.removeItem(k);
+      if (k.startsWith('yl_att_state_')) localStorage.removeItem(k);
     });
   } catch (e) {}
 }
@@ -1075,10 +1136,14 @@ function mergePartialIntoState(targetState, res) {
   } else if (res.kind === 'removeSchedule') {
     if (targetState.targetDate === res.date) {
       targetState.scheduledIds = (targetState.scheduledIds || []).filter(id => id !== res.studentId);
+      if (targetState.scheduledCreditsById) {
+        delete targetState.scheduledCreditsById[res.studentId];
+      }
     }
     if (targetState.pendingSchedulesByStu && targetState.pendingSchedulesByStu[res.studentId]) {
       targetState.pendingSchedulesByStu[res.studentId] =
-        targetState.pendingSchedulesByStu[res.studentId].filter(d => d !== res.date);
+        normalizePendingList(targetState.pendingSchedulesByStu[res.studentId])
+          .filter(it => it.date !== res.date);
     }
   }
 }
@@ -1187,7 +1252,9 @@ function replayOptimisticState() {
       }
       next.dayRecords[op.studentId] = { status: op.status, deduct: newDed, memo: op.memo || '' };
       if (next.pendingSchedulesByStu && next.pendingSchedulesByStu[op.studentId]) {
-        next.pendingSchedulesByStu[op.studentId] = next.pendingSchedulesByStu[op.studentId].filter(d => d !== op.date);
+        next.pendingSchedulesByStu[op.studentId] =
+          normalizePendingList(next.pendingSchedulesByStu[op.studentId])
+            .filter(it => it.date !== op.date);
       }
     } else if (op.type === 'cancelAtt') {
       const stu = (next.students || []).find(s => s.id === op.studentId);
@@ -1199,18 +1266,24 @@ function replayOptimisticState() {
         }
         delete next.dayRecords[op.studentId];
         if (next.scheduledIds.includes(op.studentId) && op.date >= next.today && next.pendingSchedulesByStu) {
-          const arr = next.pendingSchedulesByStu[op.studentId] || [];
-          if (!arr.includes(op.date)) {
-            arr.push(op.date);
-            arr.sort();
+          const arr = normalizePendingList(next.pendingSchedulesByStu[op.studentId]);
+          if (!arr.some(it => it.date === op.date)) {
+            const cr = (next.scheduledCreditsById && Number(next.scheduledCreditsById[op.studentId])) || 1;
+            arr.push({ date: op.date, credits: round1(cr) });
+            arr.sort((a, b) => a.date.localeCompare(b.date));
             next.pendingSchedulesByStu[op.studentId] = arr;
           }
         }
       }
     } else if (op.type === 'removeSched') {
       next.scheduledIds = (next.scheduledIds || []).filter(id => id !== op.studentId);
+      if (next.scheduledCreditsById) {
+        delete next.scheduledCreditsById[op.studentId];
+      }
       if (next.pendingSchedulesByStu && next.pendingSchedulesByStu[op.studentId]) {
-        next.pendingSchedulesByStu[op.studentId] = next.pendingSchedulesByStu[op.studentId].filter(d => d !== op.date);
+        next.pendingSchedulesByStu[op.studentId] =
+          normalizePendingList(next.pendingSchedulesByStu[op.studentId])
+            .filter(it => it.date !== op.date);
       }
     }
   });
@@ -1592,7 +1665,7 @@ function goTomorrowDate(tabContext) {
   reloadWithDate(addDaysStr(STATE.today, 1), tabContext);
 }
 
-/* ================= 노션 전체 동기화 & 미납 DB 단독 새로고침 ================= */
+/* ================= 노션 전체 동기화 & 미납 DB 원클릭 등록 ================= */
 
 function runNotionSync() {
   if (!STATE || STATE.user.role !== 'admin') return;
@@ -1655,30 +1728,27 @@ function refreshNotionUnpaidOnly() {
   });
 }
 
-function registerToNotionUnpaid(sid, defaultDate, defaultHint) {
+/** 확인창·입력창 없이 회차 자동 기입으로 즉시 노션 미납 현황 DB 등록 */
+function registerToNotionUnpaid(sid, defaultDate, autoRoundLabel) {
   const stu = (STATE.students || []).find(s => s.id === sid);
   if (!stu) return;
   const dt = defaultDate || STATE.today;
-  const roundInput = prompt(
-    `[${stu.name}] 노션 미납 현황 DB에 등록합니다.\n수업일: ${dt}\n\n노션 [회차] 속성 값을 입력할 경우 적어주세요 (비우고 확인하면 수업일만 등록됩니다):`,
-    defaultHint || ''
-  );
-  if (roundInput === null) return;
+  const roundVal = String(autoRoundLabel || '').trim() || `${Math.max(1, Math.round(stu.defaultCredits || 4))}회차`;
 
   runAfterQueue(() => {
-    showLoad(true, `[${stu.name}] 노션 미납 현황 DB 등록 중...`);
+    showLoad(true, `[${stu.name}] 노션 미납 등록 중 (${roundVal})...`);
     gasRun()
       .withSuccessHandler(res => {
         showLoad(false);
         applyServerState(res.payload);
-        toast(res.message || '노션 미납 등록 완료!');
+        toast(res.message || `[${stu.name}] 노션 미납 등록 완료 (${roundVal})`);
         renderApp();
       })
       .withFailureHandler(err => {
         showLoad(false);
         alert('노션 등록 오류:\n' + (err.message || err));
       })
-      .sendStudentToNotionUnpaid(AUTH, sid, dt, roundInput.trim(), STATE.targetDate);
+      .sendStudentToNotionUnpaid(AUTH, sid, dt, roundVal, STATE.targetDate);
   });
 }
 
@@ -1841,6 +1911,7 @@ function renderAttendanceCard(s, showTeacherMeta) {
   const rec = STATE.dayRecords[s.id];
   const cur = rec ? rec.status : '';
   const isSched = STATE.scheduledIds.includes(s.id);
+  const schedCr = isSched ? getScheduledCreditsForId(s.id) : 1;
   const isSel = ATT_SELECTED.has(s.id);
   const stateCls = isSel ? 'att-selected' : (rec ? 'att-checked' : 'att-unchecked');
 
@@ -1856,6 +1927,9 @@ function renderAttendanceCard(s, showTeacherMeta) {
     : `기본요일: ${esc(s.days || '-')} · 최근출석: ${esc(s.lastDate || '없음')}${s.carryover > 0 ? ` · <b style="color:#2563eb;">이월보강 ${s.carryover}회</b>` : ''}`;
 
   const extraTag = showTeacherMeta && !isSched ? '<span class="badge badge-gray">배정외</span>' : '';
+  const schedCrTag = (isSched && schedCr !== 1)
+    ? `<span class="badge badge-purple">📌 예정 ${schedCr}회</span>`
+    : '';
   const checkTag = rec
     ? '<span class="badge badge-green">체크완료</span>'
     : '<span class="badge badge-orange">미체크</span>';
@@ -1866,7 +1940,7 @@ function renderAttendanceCard(s, showTeacherMeta) {
         <label class="att-title-row">
           <input type="checkbox" class="att-chk" ${isSel ? 'checked' : ''} onchange="toggleAttSelect('${esc(s.id)}', this.checked)">
           <div>
-            <div class="stu-name">${esc(s.name)} ${checkTag} ${statusBadge(s.status)} ${extraTag}</div>
+            <div class="stu-name">${esc(s.name)} ${checkTag} ${schedCrTag} ${statusBadge(s.status)} ${extraTag}</div>
             <div class="stu-meta">${metaLine}</div>
           </div>
         </label>
@@ -2076,7 +2150,7 @@ function switchAdminTab(tab) {
   }
 }
 
-/* --- 탭 1: 미납 현황 (날짜 무관 전체 배정 산정 A안 + 노션 미납 DB 누락 대조) --- */
+/* --- 탭 1: 미납 현황 (날짜 무관 전체 예정회차 반영 + 노션 미납 DB 원클릭 등록 & 대조) --- */
 
 function findNotionUnpaidMatch(stu, unpaidList) {
   if (!unpaidList || !unpaidList.length) return null;
@@ -2105,28 +2179,32 @@ function renderAdminAlerts() {
   const lastClass = [];
 
   active.forEach(s => {
-    const pendingDates = pendingMap[s.id] || [];
-    const schedCnt = pendingDates.length;
-    const projRem = round1(s.remaining - schedCnt);
+    const pendingItems = normalizePendingList(pendingMap[s.id]);
+    const schedCredits = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
+    const projRem = round1(s.remaining - schedCredits);
 
-    if (s.remaining <= 0 || (schedCnt > 0 && projRem <= -1)) {
-      overdue.push({ stu: s, pendingDates, projRem });
-    } else if (s.remaining > 0 && schedCnt > 0 && projRem <= 0.5) {
-      lastClass.push({ stu: s, pendingDates, projRem });
+    if (s.remaining <= 0 || (schedCredits > 0 && projRem < -1e-6)) {
+      overdue.push({ stu: s, pendingItems, schedCredits, projRem });
+    } else if (s.remaining > 0 && schedCredits > 0 && projRem <= 0.5 + 1e-6) {
+      lastClass.push({ stu: s, pendingItems, schedCredits, projRem });
     }
   });
 
   overdue.sort((a, b) => a.projRem - b.projRem || a.stu.name.localeCompare(b.stu.name, 'ko'));
   lastClass.sort((a, b) => {
-    const da = a.pendingDates[0] || '9999-99-99';
-    const db = b.pendingDates[0] || '9999-99-99';
+    const da = (a.pendingItems[0] && a.pendingItems[0].date) || '9999-99-99';
+    const db = (b.pendingItems[0] && b.pendingItems[0].date) || '9999-99-99';
     return da.localeCompare(db) || a.stu.name.localeCompare(b.stu.name, 'ko');
   });
 
   const expiring = STATE.students
     .filter(s => (s.status === '재원' || s.status === '퇴원예정') && s.remaining > 0 && s.expiryDate && s.expiryDate <= soonLimit)
     .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))
-    .map(s => ({ stu: s, pendingDates: pendingMap[s.id] || [] }));
+    .map(s => {
+      const pendingItems = normalizePendingList(pendingMap[s.id]);
+      const schedCredits = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
+      return { stu: s, pendingItems, schedCredits };
+    });
 
   const uniqueAlertMap = new Map();
   [...overdue, ...lastClass, ...expiring].forEach(item => {
@@ -2161,15 +2239,15 @@ function renderAdminAlerts() {
     return '<span class="badge badge-red">⚠️ 노션 미등록(누락)</span>';
   };
 
-  const renderNotionPushBtn = (stu, defaultDate) => {
+  const renderNotionPushBtn = (stu, defaultDate, autoRoundLabel) => {
     if (notionMatchByStuId[stu.id]) return '';
-    return `<button class="btn btn-primary btn-sm" style="width:auto;" onclick="registerToNotionUnpaid('${esc(stu.id)}', '${esc(defaultDate)}', '')">📤 노션 등록</button>`;
+    return `<button class="btn btn-primary btn-sm" style="width:auto;" onclick="registerToNotionUnpaid('${esc(stu.id)}', '${esc(defaultDate)}', '${esc(autoRoundLabel)}')">📤 노션 등록 (${esc(autoRoundLabel)})</button>`;
   };
 
-  const pendingBadgeHtml = (dates) => {
-    if (!dates || !dates.length) return '';
-    const txt = dates.map(d => fmtMD(d)).join(', ');
-    return `<div class="stu-meta" style="color:#1d4ed8;">📅 예정 배정 (${dates.length}건): <b>${esc(txt)}</b></div>`;
+  const pendingBadgeHtml = (items, totalCr) => {
+    if (!items || !items.length) return '';
+    const txt = items.map(it => `${fmtMD(it.date)}${it.credits !== 1 ? '(' + it.credits + '회)' : ''}`).join(', ');
+    return `<div class="stu-meta" style="color:#1d4ed8;">📅 예정 배정 (총 ${totalCr}회): <b>${esc(txt)}</b></div>`;
   };
 
   let html = `
@@ -2178,7 +2256,7 @@ function renderAdminAlerts() {
         <div>
           <div style="font-weight:800; font-size:15px;">🔔 전체 미납 · 마지막 회차 현황</div>
           <div class="stu-meta" style="margin-top:2px;">
-            날짜 무관 · 예정 배정 전체 반영${unpaidSyncedAt ? ` · 노션 대조 ${esc(unpaidSyncedAt.slice(5, 16))}` : ' · 노션 대조 필요'}
+            날짜 무관 · 예정 회차 전체 반영${unpaidSyncedAt ? ` · 노션 대조 ${esc(unpaidSyncedAt.slice(5, 16))}` : ' · 노션 대조 필요'}
           </div>
         </div>
         <button class="btn btn-outline btn-sm" onclick="refreshNotionUnpaidOnly()">🔄 노션 대조</button>
@@ -2217,9 +2295,10 @@ function renderAdminAlerts() {
   if (!overdue.length) {
     html += `<div class="card empty">미납 진행 중인 학생이 없습니다 👏</div>`;
   } else {
-    html += overdue.map(({ stu: s, pendingDates, projRem }) => {
-      const targetDt = pendingDates[0] || STATE.today;
-      const projTxt = (pendingDates.length > 0 && projRem !== s.remaining)
+    html += overdue.map(({ stu: s, pendingItems, schedCredits, projRem }) => {
+      const targetDt = (pendingItems.length > 0 ? pendingItems[pendingItems.length - 1].date : '') || STATE.today;
+      const autoRound = calcNotionUnpaidRoundLabel(s, projRem, false);
+      const projTxt = (schedCredits > 0 && projRem !== s.remaining)
         ? ` · <b style="color:var(--danger);">배정 반영 시 ${projRem}회</b>`
         : '';
       return `
@@ -2228,13 +2307,13 @@ function renderAdminAlerts() {
             <div>
               <div class="stu-name">${esc(s.name)}</div>
               <div class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회 · 최근출석: ${esc(s.lastDate || '없음')}${projTxt}</div>
-              ${pendingBadgeHtml(pendingDates)}
+              ${pendingBadgeHtml(pendingItems, schedCredits)}
               <div style="margin-top:6px;">${renderNotionBadge(s)}</div>
             </div>
             <div>${remainBadge(s.remaining, s.status)}</div>
           </div>
           <div class="row-actions">
-            ${renderNotionPushBtn(s, targetDt)}
+            ${renderNotionPushBtn(s, targetDt, autoRound)}
             <button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 수납</button>
             <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
             <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
@@ -2243,25 +2322,26 @@ function renderAdminAlerts() {
     }).join('');
   }
 
-  html += `<div class="section-title"><span class="section-title-left">🟡 마지막 회차 (${lastClass.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">예정 배정 반영 시 마지막 회차 도달</span></span></div>`;
+  html += `<div class="section-title"><span class="section-title-left">🟡 마지막 회차 (${lastClass.length}명) <span style="font-weight:400; font-size:12px; color:var(--muted);">예정 회차 반영 시 마지막 회차 도달</span></span></div>`;
   if (!lastClass.length) {
     html += `<div class="card empty">예정 배정 기준으로 마지막 회차에 도달하는 학생이 없습니다.</div>`;
   } else {
-    html += lastClass.map(({ stu: s, pendingDates, projRem }) => {
-      const lastSchedDate = pendingDates[pendingDates.length - 1] || STATE.today;
+    html += lastClass.map(({ stu: s, pendingItems, schedCredits, projRem }) => {
+      const lastSchedDate = (pendingItems.length > 0 ? pendingItems[pendingItems.length - 1].date : '') || STATE.today;
+      const autoRound = calcNotionUnpaidRoundLabel(s, projRem, false);
       return `
         <div class="card alert-card-yellow">
           <div class="stu-top">
             <div>
               <div class="stu-name">${esc(s.name)}</div>
               <div class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회 · 배정 반영 후 ${projRem}회${s.expiryDate ? ' · 기한: ~' + s.expiryDate.slice(5) + extReasonText(s) : ''}</div>
-              ${pendingBadgeHtml(pendingDates)}
+              ${pendingBadgeHtml(pendingItems, schedCredits)}
               <div style="margin-top:6px;">${renderNotionBadge(s)}</div>
             </div>
             <div>${remainBadge(s.remaining, s.status)}</div>
           </div>
           <div class="row-actions">
-            ${renderNotionPushBtn(s, lastSchedDate)}
+            ${renderNotionPushBtn(s, lastSchedDate, autoRound)}
             <button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 선납</button>
             <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
             <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
@@ -2274,15 +2354,16 @@ function renderAdminAlerts() {
   if (!expiring.length) {
     html += `<div class="card empty">기간이 만료되었거나 임박한 학생이 없습니다.</div>`;
   } else {
-    html += expiring.map(({ stu: s, pendingDates }) => {
+    html += expiring.map(({ stu: s, pendingItems, schedCredits }) => {
       const isExpired = s.expiryDate < STATE.today;
+      const expTargetDt = (pendingItems.length > 0 ? pendingItems[pendingItems.length - 1].date : '') || s.expiryDate || STATE.today;
       const expBadge = isExpired
         ? `<span class="badge badge-purple">기간 만료 (${s.expiryDate.slice(5)}까지)</span>`
         : `<span class="badge badge-yellow">~${s.expiryDate.slice(5)} 마감 임박</span>`;
       const withdrawBtns = s.status === '퇴원예정'
         ? `<button class="btn btn-warn btn-sm" onclick="confirmWithdrawKeep('${esc(s.id)}')">퇴원(보관)</button>
            <button class="btn btn-danger btn-sm" onclick="confirmWithdrawZero('${esc(s.id)}')">환불·소멸 퇴원</button>`
-        : `${renderNotionPushBtn(s, pendingDates[0] || s.expiryDate)}
+        : `${renderNotionPushBtn(s, expTargetDt, '한달기간끝')}
            <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">회차 소멸/충전</button>`;
       const subNote = (s.status === '재원' && isExpired)
         ? `<div class="stu-meta" style="color:#7e22ce;">↳ 다음 수업 시 새 1회차 자동 전환 · 잔여 ${s.remaining}회 보강 이월 예정</div>`
@@ -2293,7 +2374,7 @@ function renderAdminAlerts() {
             <div>
               <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)}</div>
               <div class="stu-meta">담당: ${esc(s.teacher)} · 1회차: ${s.cycleStartDate.slice(5)} · 잔여 ${s.remaining}회${extReasonText(s)}</div>
-              ${pendingBadgeHtml(pendingDates)}
+              ${pendingBadgeHtml(pendingItems, schedCredits)}
               ${subNote}
               ${s.status === '재원' ? `<div style="margin-top:6px;">${renderNotionBadge(s)}</div>` : ''}
             </div>
@@ -2423,7 +2504,7 @@ function submitTransfer() {
   quickTransfer(fromSid, toSid);
 }
 
-/* --- 탭 2: 수업 배정 + 구글 캘린더 자동 배정 --- */
+/* --- 탭 2: 수업 배정 + 구글 캘린더 자동 배정 + 예정회차 조절 --- */
 
 function runCalendarAutoSchedule() {
   if (!STATE || STATE.user.role !== 'admin') return;
@@ -2437,7 +2518,13 @@ function runCalendarAutoSchedule() {
         CAL_SYNC_RESULT = res;
         SCHED_TO_ADD = new Set();
         renderApp();
-        toast(`캘린더 자동 배정 완료! (신규 ${res.addedCount}명 / 확인필요 ${res.warnings.length}건)`);
+        const wdCnt = (res.withdrawnAlerts || []).length;
+        const nuCnt = (res.notionUnpaidUpdates || []).length;
+        let msg = `캘린더 배정 완료! (신규 ${res.addedCount}명`;
+        if (wdCnt > 0) msg += ` · 퇴원일정 ${wdCnt}건`;
+        if (nuCnt > 0) msg += ` · 노션미납갱신 ${nuCnt}건`;
+        msg += ')';
+        toast(msg);
       })
       .withFailureHandler(err => {
         showLoad(false);
@@ -2455,20 +2542,47 @@ function renderCalendarSyncReport() {
     return;
   }
   const r = CAL_SYNC_RESULT;
+  const wdList = r.withdrawnAlerts || [];
   const warnList = r.warnings || [];
   const absList = r.absences || [];
+  const unpaidUps = r.notionUnpaidUpdates || [];
+  const crUpTxt = r.updatedCreditsCount > 0 ? ` / 회차변경 ${r.updatedCreditsCount}명` : '';
 
   let html = `
     <div class="cal-report">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
         <div style="font-weight:700; font-size:13px;">
-          📆 캘린더 스캔 결과 (${r.calendarCount}개 캘린더 · 신규 +${r.addedCount}명 / 기존 ${r.alreadyCount}명)
+          📆 캘린더 스캔 결과 (${r.calendarCount}개 캘린더 · 신규 +${r.addedCount}명${crUpTxt} / 기존 ${r.alreadyCount}명)
         </div>
         <button class="btn btn-outline btn-sm" style="padding:3px 7px; font-size:11px;" onclick="CAL_SYNC_RESULT=null; renderCalendarSyncReport();">닫기</button>
       </div>`;
 
+  if (wdList.length > 0) {
+    html += `<div style="margin-top:8px; font-size:12px; font-weight:800; color:#b91c1c;">🚫 퇴원·휴원생 일정 남아있음 (${wdList.length}건) — 구글 캘린더 수동 삭제 필요</div>`;
+    html += wdList.map(w => `
+      <div class="cal-withdrawn-item">
+        <b>[${esc(w.teacher)}] ${esc(w.time)} · ${esc(w.title)}</b>
+        <span class="badge badge-red">${esc(w.studentStatus || '퇴원')}</span>
+        ${w.location ? ` <span class="badge badge-gray">${esc(w.location)}</span>` : ''}
+        <div style="color:#991b1b; margin-top:2px;">↳ 출석부 <b>${esc(w.studentName)}</b> 학생은 현재 ${esc(w.studentStatus || '퇴원')} 상태입니다. 배정에서 제외되었으니 캘린더에서 일정을 삭제해 주세요.</div>
+      </div>`).join('');
+  }
+
+  if (unpaidUps.length > 0) {
+    html += `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#15803d;">🔄 노션 미납 현황 DB 자동 갱신 (${unpaidUps.length}건)</div>`;
+    html += unpaidUps.map(u => {
+      const roundTxt = u.keptExpired
+        ? `회차 <b>한달기간끝 유지</b>`
+        : `회차 ${esc(u.prevRound || '-')} → <b>${esc(u.newRound)}</b>`;
+      return `
+        <div class="cal-unpaid-item">
+          <b>${esc(u.studentName)}</b> · 수업일 <b>${esc(u.classDate.slice(5))}</b> · ${roundTxt}
+        </div>`;
+    }).join('');
+  }
+
   if (warnList.length > 0) {
-    html += `<div style="margin-top:8px; font-size:12px; font-weight:700; color:#c2410c;">⚠️ 확인 필요 (${warnList.length}건) — 오타·다과목·신규생 시간 미확정</div>`;
+    html += `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#c2410c;">⚠️ 확인 필요 (${warnList.length}건) — 오타·다과목·신규생 시간 미확정</div>`;
     html += warnList.map(w => `
       <div class="cal-warn-item">
         <b>[${esc(w.teacher)}] ${esc(w.time)} · ${esc(w.title)}</b>${w.location ? ` <span class="badge badge-gray">${esc(w.location)}</span>` : ''}
@@ -2501,12 +2615,39 @@ function renderCalendarSyncReport() {
     }).join('');
   }
 
-  if (warnList.length === 0 && absList.length === 0) {
-    html += `<div style="margin-top:6px; font-size:12px; color:var(--ok); font-weight:600;">✅ 누락·오타 경고 없이 모든 수업이 정상 매칭되었습니다.</div>`;
+  if (wdList.length === 0 && warnList.length === 0 && absList.length === 0 && unpaidUps.length === 0) {
+    html += `<div style="margin-top:6px; font-size:12px; color:var(--ok); font-weight:600;">✅ 누락·오타·퇴원생 경고 없이 모든 수업이 정상 매칭되었습니다.</div>`;
   }
 
   html += `</div>`;
   wrap.innerHTML = html;
+}
+
+function changeScheduledCredits(sid, val) {
+  const num = round1(val);
+  if (!num || num <= 0) return;
+  const stu = (STATE.students || []).find(s => s.id === sid);
+  const name = stu ? stu.name : sid;
+
+  runAfterQueue(() => {
+    showLoad(true, `[${name}] 예정 회차 ${num}회 저장 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        const nuCnt = (res && res.notionUnpaidUpdates) ? res.notionUnpaidUpdates.length : 0;
+        applyServerState(res);
+        toast(nuCnt > 0
+          ? `[${name}] 예정 ${num}회 저장 (노션 미납 자동 갱신)`
+          : `[${name}] 예정 ${num}회로 변경되었습니다.`);
+        renderApp();
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert(err.message);
+        renderScheduleList();
+      })
+      .updateScheduleCredits(AUTH, STATE.targetDate, sid, num);
+  });
 }
 
 function renderScheduleList() {
@@ -2540,13 +2681,23 @@ function renderScheduleList() {
     doneWrap.innerHTML = doneFiltered.map(s => {
       const rec = STATE.dayRecords[s.id];
       const recTag = rec ? `<span class="badge badge-blue">${esc(rec.status)}</span>` : '';
+      const cr = getScheduledCreditsForId(s.id);
+      const crOptions = [0.5, 1, 1.5, 2, 2.5, 3];
+      if (!crOptions.includes(cr)) crOptions.push(cr);
+      crOptions.sort((a, b) => a - b);
+      const crSelHtml = `
+        <select class="sched-cr-sel ${cr !== 1 ? 'non-default' : ''}" title="예정 회차" onchange="changeScheduledCredits('${esc(s.id)}', this.value)">
+          ${crOptions.map(v => `<option value="${v}" ${v === cr ? 'selected' : ''}>${v}회</option>`).join('')}
+        </select>`;
+
       return `
         <div class="sched-done-item">
-          <div>
+          <div style="min-width:0;">
             <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${statusBadge(s.status)} ${recTag}</div>
             <div class="stu-meta">${esc(s.teacher)} · 요일: ${esc(s.days || '미지정')}</div>
           </div>
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            ${crSelHtml}
             ${remainBadge(s.remaining, s.status)}
             <button class="btn-x" title="배정 취소" onclick="removeScheduledOne('${esc(s.id)}')">✕</button>
           </div>
@@ -2626,9 +2777,12 @@ function submitAddSchedule() {
     gasRun()
       .withSuccessHandler(res => {
         showLoad(false);
+        const nuCnt = (res && res.notionUnpaidUpdates) ? res.notionUnpaidUpdates.length : 0;
         applyServerState(res);
         SCHED_TO_ADD = new Set();
-        toast(`${ids.length}명 수업 배정 추가 완료!`);
+        toast(nuCnt > 0
+          ? `${ids.length}명 배정 완료! (노션 미납 ${nuCnt}건 자동 갱신)`
+          : `${ids.length}명 수업 배정 추가 완료!`);
         renderApp();
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
@@ -2846,7 +3000,7 @@ function renderStudentList() {
         <div class="stu-top">
           <div>
             <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)}</div>
-            <div class="stu-meta">담당: ${esc(s.teacher)} · 요일: ${esc(s.days || '-')} · 기본 ${s.defaultCredits}회${courseTxt}${periodTxt}${carryTxt}</div>
+            <div class="stu-meta">담당: ${esc(s.teacher)} · 요일: ${esc(s.days || '-')} · 기본 <b>${s.defaultCredits}회</b>${courseTxt}${periodTxt}${carryTxt}</div>
             ${s.memo ? `<div class="stu-meta">메모: ${esc(s.memo)}</div>` : ''}
           </div>
           <div>${remainBadge(s.remaining, s.status)}</div>
@@ -2855,11 +3009,40 @@ function renderStudentList() {
         <div class="row-actions">
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부 이력</button>
           <button class="btn btn-ok btn-sm" onclick="openChargeModal('${esc(s.id)}')">💳 회차 충전</button>
+          <button class="btn btn-outline btn-sm" onclick="editStudentDefaultCredits('${esc(s.id)}')">⚙️ 기본회차</button>
           ${extraBtns}
           <button class="btn btn-outline btn-sm" onclick="cycleStatus('${esc(s.id)}')">상태 변경</button>
         </div>
       </div>`;
   }).join('');
+}
+
+function editStudentDefaultCredits(sid) {
+  const stu = STATE.students.find(s => s.id === sid);
+  if (!stu) return;
+  const input = prompt(
+    `[${stu.name}] 1회 결제당 기본 회차를 수정합니다.\n현재: ${stu.defaultCredits}회\n\n변경할 숫자만 입력해 주세요 (예: 4, 8, 12):`,
+    String(stu.defaultCredits)
+  );
+  if (input === null) return;
+  const val = round1(input);
+  if (!val || val <= 0 || val > 40) {
+    return toast('1 ~ 40 사이의 올바른 숫자를 입력해 주세요.');
+  }
+  if (val === stu.defaultCredits) return;
+
+  runAfterQueue(() => {
+    showLoad(true, `[${stu.name}] 기본 결제 회차 변경 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${stu.name}] 기본 결제 회차가 ${val}회로 변경되었습니다.`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .updateStudentDefaultCredits(AUTH, sid, val, STATE.targetDate);
+  });
 }
 
 function cycleStatus(sid) {
