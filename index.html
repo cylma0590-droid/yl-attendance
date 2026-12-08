@@ -481,12 +481,12 @@
       <button id="tab-staff" class="nav-tab" onclick="switchAdminTab('staff')">⚙️ 설정</button>
     </div>
 
-    <!-- 탭 1: 미납 현황 (날짜 무관 전체 예정회차 반영 · 노션 미납현황 DB 원클릭 등록 & 대조) -->
+    <!-- 탭 1: 미납 현황 -->
     <div id="admin-alerts">
       <div id="a-alert-content"></div>
     </div>
 
-    <!-- 탭 2: 수업 배정 (기본값: 내일 · 구글 캘린더 자동 배정 + 예정회차 조절 + 선납 막회차 확인) -->
+    <!-- 탭 2: 수업 배정 -->
     <div id="admin-schedule" style="display:none;">
       <div class="date-bar">
         <span style="font-weight:700; font-size:13px; white-space:nowrap;">배정 날짜</span>
@@ -525,7 +525,7 @@
       </div>
     </div>
 
-    <!-- 탭 3: 운영자 출석 체크 · 변경 · 실시간 미체크 현황판 (기본값: 오늘) -->
+    <!-- 탭 3: 운영자 출석 체크 · 변경 · 실시간 미체크 현황판 -->
     <div id="admin-att" style="display:none;">
       <div class="date-bar">
         <span style="font-weight:700; font-size:13px; white-space:nowrap;">출석 날짜</span>
@@ -566,7 +566,7 @@
       <div id="a-stu-list"></div>
     </div>
 
-    <!-- 탭 5: 강사 정산 (기준일 원클릭 집계: 말일=수납횟수 / 지정일=수업횟수) -->
+    <!-- 탭 5: 강사 정산 -->
     <div id="admin-settle" style="display:none;">
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -611,7 +611,7 @@
       <div id="settle-result"></div>
     </div>
 
-    <!-- 탭 6: 설정 (노션 동기화 · 공휴일 · 강사 PIN & 정산기준일) -->
+    <!-- 탭 6: 설정 -->
     <div id="admin-staff" style="display:none;">
       <div class="card">
         <div style="font-weight:700; font-size:15px; margin-bottom:6px;">🔄 노션 즉시 동기화</div>
@@ -852,6 +852,7 @@ let LAST_NOTION_SYNC_HTML = '';
 let CAL_SYNC_RESULT = null;
 let LAST_SERVER_SYNC_MS = 0;
 let LAST_SERVER_SYNC_TIME = '';
+let LAST_TEACHER_OPTS_KEY = '';
 
 // 영구 보관 순차 대기열 · 백그라운드 최신화 충돌 방지 상태
 let OP_QUEUE = [];
@@ -1108,7 +1109,9 @@ function normalizeBaseName(name) {
 
 function getCarryoverMatches() {
   if (!STATE || !STATE.students) return [];
-  const withdrawnWithCredits = STATE.students.filter(s => s.status === '퇴원' && s.remaining > 0);
+  const withdrawnWithCredits = STATE.students
+    .filter(s => s.status === '퇴원' && s.remaining > 0)
+    .sort((a, b) => String(b.lastDate || '').localeCompare(String(a.lastDate || '')));
   if (!withdrawnWithCredits.length) return [];
 
   const activeList = STATE.students.filter(s => s.status === '재원');
@@ -1673,6 +1676,7 @@ function doLogout() {
     CAL_SYNC_RESULT = null;
     LAST_SERVER_SYNC_MS = 0;
     LAST_SERVER_SYNC_TIME = '';
+    LAST_TEACHER_OPTS_KEY = '';
     OP_QUEUE = [];
     OP_RUNNING = false;
     OP_PAUSED = false;
@@ -1915,7 +1919,56 @@ function registerToNotionUnpaid(sid, defaultDate, autoRoundLabel) {
   });
 }
 
-/* ================= 화면 렌더링 ================= */
+/* ================= 화면 렌더링 (현재 활성화된 탭만 선택 렌더링 최적화) ================= */
+
+function updateAdminAttTabBadge() {
+  const attTabBtn = document.getElementById('tab-att');
+  if (!attTabBtn || !STATE) return;
+  const missedCnt = (STATE.missedAttendanceAlerts || []).length;
+  attTabBtn.innerHTML = missedCnt > 0
+    ? `✅ 출석 <span class="badge badge-red" style="padding:1px 5px; font-size:10px; vertical-align:middle;">${missedCnt}</span>`
+    : '✅ 출석';
+}
+
+function syncAdminTeacherFilters() {
+  const teachers = (STATE && STATE.teachers) || [];
+  const key = teachers.join('|');
+  if (key === LAST_TEACHER_OPTS_KEY) return;
+  LAST_TEACHER_OPTS_KEY = key;
+
+  const teacherOpts = '<option value="">전체 강사</option>' + teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  ['sched-teacher-filter', 'att-teacher-filter'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = teacherOpts;
+    if (prev && teachers.includes(prev)) sel.value = prev;
+  });
+}
+
+function renderActiveAdminTab(tab) {
+  if (!STATE) return;
+  if (tab === 'alerts') {
+    renderAdminAlerts();
+  } else if (tab === 'schedule') {
+    renderCalendarSyncReport();
+    renderScheduleList();
+  } else if (tab === 'att') {
+    renderAdminAttendance();
+  } else if (tab === 'students') {
+    renderStudentList();
+  } else if (tab === 'settle') {
+    initSettlementTab();
+  } else if (tab === 'staff') {
+    const syncBox = document.getElementById('notion-sync-status');
+    if (syncBox && LAST_NOTION_SYNC_HTML) {
+      syncBox.innerHTML = LAST_NOTION_SYNC_HTML;
+      syncBox.style.display = 'block';
+    }
+    renderHolidayList();
+    renderStaffList();
+  }
+}
 
 function renderApp() {
   if (!STATE) return;
@@ -1935,29 +1988,8 @@ function renderApp() {
     ensureAdminTabDates();
     document.getElementById('a-sched-date').value = ADMIN_SCHED_DATE || STATE.targetDate;
     document.getElementById('a-att-date').value = ADMIN_ATT_DATE || STATE.targetDate;
-
-    const teacherOpts = '<option value="">전체 강사</option>' + STATE.teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
-    ['sched-teacher-filter', 'att-teacher-filter'].forEach(id => {
-      const sel = document.getElementById(id);
-      if (!sel) return;
-      const prev = sel.value;
-      sel.innerHTML = teacherOpts;
-      if (prev) sel.value = prev;
-    });
-
-    const syncBox = document.getElementById('notion-sync-status');
-    if (syncBox && LAST_NOTION_SYNC_HTML) {
-      syncBox.innerHTML = LAST_NOTION_SYNC_HTML;
-      syncBox.style.display = 'block';
-    }
-
-    renderAdminAlerts();
-    renderCalendarSyncReport();
-    renderScheduleList();
-    renderAdminAttendance();
-    renderStudentList();
-    renderHolidayList();
-    renderStaffList();
+    syncAdminTeacherFilters();
+    updateAdminAttTabBadge();
     showAdminTabPanel(ADMIN_TAB);
   } else {
     document.getElementById('t-date').value = STATE.targetDate;
@@ -2408,11 +2440,7 @@ function showAdminTabPanel(tab) {
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
     document.getElementById('admin-' + t).style.display = t === tab ? 'block' : 'none';
   });
-  if (tab === 'settle') initSettlementTab();
-  if (tab === 'staff') {
-    renderHolidayList();
-    renderStaffList();
-  }
+  renderActiveAdminTab(tab);
 }
 
 function switchAdminTab(tab) {
@@ -2446,7 +2474,7 @@ function switchAdminTab(tab) {
   }
 }
 
-/* --- 탭 1: 미납 현황 (날짜 무관 전체 예정회차 반영 + 노션 미납 DB 원클릭 등록 & 대조) --- */
+/* --- 탭 1: 미납 현황 --- */
 
 function findNotionUnpaidMatch(stu, unpaidList) {
   if (!unpaidList || !unpaidList.length) return null;
@@ -3170,13 +3198,8 @@ function toggleAdminAttTeacherFilter(teacherName) {
 }
 
 function renderAdminAttendance() {
+  updateAdminAttTabBadge();
   const missedList = STATE.missedAttendanceAlerts || [];
-  const attTabBtn = document.getElementById('tab-att');
-  if (attTabBtn) {
-    attTabBtn.innerHTML = missedList.length > 0
-      ? `✅ 출석 <span class="badge badge-red" style="padding:1px 5px; font-size:10px; vertical-align:middle;">${missedList.length}</span>`
-      : '✅ 출석';
-  }
   const missedWrap = document.getElementById('a-att-missed-alerts');
   if (missedWrap) {
     missedWrap.innerHTML = renderMissedAlertsBox(missedList, true);
@@ -3434,7 +3457,7 @@ function cycleStatus(sid) {
   });
 }
 
-/* --- 탭 5: 강사 정산 (기준일 원클릭: 말일=수납횟수 / 지정일=전월 익일~당월 지정일 수업횟수) --- */
+/* --- 탭 5: 강사 정산 --- */
 
 function getTeacherSettleList() {
   const map = new Map();
@@ -4004,7 +4027,6 @@ function jumpToAdminAttDate(dateStr, sid) {
     ATT_EXPANDED_IDS.add(sid);
     PENDING_EXPAND_SID = '';
     showAdminTabPanel('att');
-    renderAdminAttendance();
     return;
   }
   reloadWithDate(dateStr, 'att');
