@@ -1698,7 +1698,7 @@ function goTomorrowDate(tabContext) {
   reloadWithDate(addDaysStr(STATE.today, 1), tabContext);
 }
 // ===== [여기까지 1/2 파트 — 이 바로 아래에 2/2 파트를 이어 붙여주세요] =====
-  /* ================= 노션 전체 동기화 & 미납 DB 원클릭 등록 ================= */
+/* ================= 노션 전체 동기화 & 미납 DB 원클릭 등록 ================= */
 
 function runNotionSync() {
   if (!STATE || STATE.user.role !== 'admin') return;
@@ -1863,7 +1863,7 @@ function renderApp() {
   }
 }
 
-/* ================= 이전 날짜 출석 미체크 알림 (최근 30일) ================= */
+/* ================= 이전 날짜 출석 미체크 알림 (최근 30일 · 강사/운영자 공용) ================= */
 
 function renderMissedAlertsBox(list, isAdmin) {
   if (!Array.isArray(list) || list.length === 0) return '';
@@ -1943,7 +1943,7 @@ function cancelMissedSchedule(dateStr, sid, stuName) {
   });
 }
 
-/* ================= 공통 출석 툴바 & B안 아코디언 카드 ================= */
+/* ================= 공통 출석 툴바(전체·미체크·체크완료) & B안 아코디언 카드 ================= */
 
 function rerenderActiveAttView() {
   if (!STATE) return;
@@ -1952,7 +1952,7 @@ function rerenderActiveAttView() {
 }
 
 function setAttFilterMode(mode) {
-  ATT_FILTER_MODE = (mode === 'unchecked') ? 'unchecked' : 'all';
+  ATT_FILTER_MODE = (mode === 'unchecked' || mode === 'checked') ? mode : 'all';
   rerenderActiveAttView();
 }
 
@@ -1972,7 +1972,7 @@ function collapseAllAtt() {
   rerenderActiveAttView();
 }
 
-function renderBatchAttBar(containerId, displayList, totalCount, uncheckedTotalCount) {
+function renderBatchAttBar(containerId, displayList, totalCount, uncheckedTotalCount, checkedTotalCount) {
   const wrap = document.getElementById(containerId);
   if (!wrap) return;
   if (!totalCount) { wrap.innerHTML = ''; return; }
@@ -1988,7 +1988,8 @@ function renderBatchAttBar(containerId, displayList, totalCount, uncheckedTotalC
       <div class="att-toolbar-row">
         <div class="att-seg-wrap">
           <button type="button" class="att-seg-btn ${ATT_FILTER_MODE === 'all' ? 'active' : ''}" onclick="setAttFilterMode('all')">전체 (${totalCount})</button>
-          <button type="button" class="att-seg-btn ${ATT_FILTER_MODE === 'unchecked' ? 'active' : ''}" onclick="setAttFilterMode('unchecked')">⏳ 미체크만 (${uncheckedTotalCount})</button>
+          <button type="button" class="att-seg-btn ${ATT_FILTER_MODE === 'unchecked' ? 'active' : ''}" onclick="setAttFilterMode('unchecked')">⏳ 미체크 (${uncheckedTotalCount})</button>
+          <button type="button" class="att-seg-btn ${ATT_FILTER_MODE === 'checked' ? 'active' : ''}" onclick="setAttFilterMode('checked')">✅ 체크완료 (${checkedTotalCount})</button>
         </div>
         <div style="display:flex; gap:4px;">
           <button type="button" class="btn btn-outline btn-sm" style="padding:5px 8px;" onclick="expandAllAtt()">▾ 모두 펼치기</button>
@@ -2137,6 +2138,23 @@ function renderAttendanceCard(s, showTeacherMeta) {
     </div>`;
 }
 
+/** ✅ 체크완료 필터 전용 2단 분류: [위] 결석·보강·특이출석 / [아래] 기본 출석 */
+function renderCheckedGroupedCards(checkedList, showTeacherMeta) {
+  const specialList = checkedList.filter(s => STATE.dayRecords[s.id] && STATE.dayRecords[s.id].status !== '출석');
+  const basicList = checkedList.filter(s => STATE.dayRecords[s.id] && STATE.dayRecords[s.id].status === '출석');
+  let html = '';
+
+  if (specialList.length > 0) {
+    html += `<div class="section-title" style="margin-top:8px;"><span class="section-title-left">📌 결석 · 보강 · 특이출석 (${specialList.length}명)</span></div>`;
+    html += specialList.map(s => renderAttendanceCard(s, showTeacherMeta)).join('');
+  }
+  if (basicList.length > 0) {
+    html += `<div class="section-title" style="margin-top:${specialList.length > 0 ? '14px' : '8px'};"><span class="section-title-left">✅ 기본 출석 (${basicList.length}명)</span></div>`;
+    html += basicList.map(s => renderAttendanceCard(s, showTeacherMeta)).join('');
+  }
+  return html;
+}
+
 /* ================= 강사 화면 ================= */
 
 function renderTeacherPanel() {
@@ -2150,7 +2168,19 @@ function renderTeacherPanel() {
 
   const uncheckedCnt = rawList.filter(s => !STATE.dayRecords[s.id]).length;
   const checkedCnt = rawList.length - uncheckedCnt;
-  const displayList = (ATT_FILTER_MODE === 'unchecked') ? rawList.filter(s => !STATE.dayRecords[s.id]) : rawList;
+
+  let displayList;
+  if (ATT_FILTER_MODE === 'unchecked') {
+    displayList = rawList.filter(s => !STATE.dayRecords[s.id]);
+  } else if (ATT_FILTER_MODE === 'checked') {
+    const checkedOnly = rawList.filter(s => Boolean(STATE.dayRecords[s.id]));
+    const specialChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status !== '출석');
+    const basicChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status === '출석');
+    displayList = [...specialChecked, ...basicChecked];
+  } else {
+    displayList = rawList;
+  }
+
   const extraList = STATE.students.filter(s => !showIds.has(s.id) && (s.status === '재원' || s.status === '퇴원예정'));
 
   CURRENT_ATT_LIST = displayList;
@@ -2162,6 +2192,7 @@ function renderTeacherPanel() {
     ? extraList.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.status === '퇴원예정' ? ' [퇴원예정]' : ''} (잔여 ${s.remaining}회)</option>`).join('')
     : '<option value="">추가할 학생 없음</option>';
 
+  const boxStyle = (mode) => `cursor:pointer;${ATT_FILTER_MODE === mode ? ' border-color:var(--primary); background:#eff6ff;' : ''}`;
   const liveWrap = document.getElementById('t-live-summary');
   liveWrap.innerHTML = rawList.length > 0 ? `
     <div class="att-live-card">
@@ -2170,13 +2201,13 @@ function renderTeacherPanel() {
         <button class="btn btn-outline btn-sm" onclick="refreshAttendanceLive()">🔄 새로고침</button>
       </div>
       <div class="summary-grid">
-        <div class="summary-box"><div class="s-lbl">전체 수업</div><div class="s-val">${rawList.length}명</div></div>
-        <div class="summary-box"><div class="s-lbl">⏳ 미체크</div><div class="s-val" style="color:${uncheckedCnt > 0 ? 'var(--warn)' : 'var(--ok)'};">${uncheckedCnt}명</div></div>
-        <div class="summary-box"><div class="s-lbl">✅ 체크 완료</div><div class="s-val" style="color:var(--ok);">${checkedCnt}명</div></div>
+        <div class="summary-box" style="${boxStyle('all')}" onclick="setAttFilterMode('all')"><div class="s-lbl">전체 수업</div><div class="s-val">${rawList.length}명</div></div>
+        <div class="summary-box" style="${boxStyle('unchecked')}" onclick="setAttFilterMode('unchecked')"><div class="s-lbl">⏳ 미체크</div><div class="s-val" style="color:${uncheckedCnt > 0 ? 'var(--warn)' : 'var(--ok)'};">${uncheckedCnt}명</div></div>
+        <div class="summary-box" style="${boxStyle('checked')}" onclick="setAttFilterMode('checked')"><div class="s-lbl">✅ 체크 완료</div><div class="s-val" style="color:var(--ok);">${checkedCnt}명</div></div>
       </div>
     </div>` : '';
 
-  renderBatchAttBar('t-batch-bar', displayList, rawList.length, uncheckedCnt);
+  renderBatchAttBar('t-batch-bar', displayList, rawList.length, uncheckedCnt, checkedCnt);
 
   const wrap = document.getElementById('t-list');
   if (!rawList.length) {
@@ -2191,11 +2222,21 @@ function renderTeacherPanel() {
       </div>`;
     return;
   }
+  if (!displayList.length && ATT_FILTER_MODE === 'checked') {
+    wrap.innerHTML = `
+      <div class="card empty">
+        아직 출석 체크가 완료된 학생이 없습니다.
+        <div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="setAttFilterMode('all')">전체 학생 보기</button></div>
+      </div>`;
+    return;
+  }
 
-  let html = (uncheckedCnt === 0 && rawList.length > 0)
+  let html = (ATT_FILTER_MODE === 'all' && uncheckedCnt === 0 && rawList.length > 0)
     ? `<div class="att-all-done">🎉 모든 학생(${rawList.length}명)의 출석 체크가 완료되었습니다!</div>`
     : '';
-  html += displayList.map(s => renderAttendanceCard(s, false)).join('');
+  html += (ATT_FILTER_MODE === 'checked')
+    ? renderCheckedGroupedCards(displayList, false)
+    : displayList.map(s => renderAttendanceCard(s, false)).join('');
   wrap.innerHTML = html;
 }
 
@@ -2943,6 +2984,7 @@ function renderAdminAttendance() {
     uncheckedByTeacher.get(t).push(s.name);
   });
 
+  const boxStyle = (mode) => `cursor:pointer;${ATT_FILTER_MODE === mode ? ' border-color:var(--primary); background:#eff6ff;' : ''}`;
   const liveWrap = document.getElementById('a-att-live-summary');
   if (liveWrap) {
     let liveHtml = `
@@ -2950,14 +2992,14 @@ function renderAdminAttendance() {
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
           <div>
             <div style="font-weight:800; font-size:14px;">📊 ${esc(STATE.targetDate)} (${getWeekdayKor(STATE.targetDate)}) 실시간 출석 현황</div>
-            <div class="stu-meta" style="margin-top:1px;">${LAST_SERVER_SYNC_TIME ? esc(LAST_SERVER_SYNC_TIME) + ' 기준' : '실시간 현황'} · 강사 버튼 클릭 시 바로 필터링</div>
+            <div class="stu-meta" style="margin-top:1px;">${LAST_SERVER_SYNC_TIME ? esc(LAST_SERVER_SYNC_TIME) + ' 기준' : '실시간 현황'} · 숫자 박스·강사 버튼 클릭 시 바로 필터링</div>
           </div>
           <button class="btn btn-outline btn-sm" onclick="refreshAttendanceLive()">🔄 새로고침</button>
         </div>
         <div class="summary-grid">
-          <div class="summary-box"><div class="s-lbl">전체 수업</div><div class="s-val">${allDayList.length}명</div></div>
-          <div class="summary-box"><div class="s-lbl">⏳ 미체크</div><div class="s-val" style="color:${allUnchecked.length > 0 ? 'var(--danger)' : 'var(--ok)'};">${allUnchecked.length}명</div></div>
-          <div class="summary-box"><div class="s-lbl">✅ 체크 완료</div><div class="s-val" style="color:var(--ok);">${allCheckedCount}명</div></div>
+          <div class="summary-box" style="${boxStyle('all')}" onclick="setAttFilterMode('all')"><div class="s-lbl">전체 수업</div><div class="s-val">${allDayList.length}명</div></div>
+          <div class="summary-box" style="${boxStyle('unchecked')}" onclick="setAttFilterMode('unchecked')"><div class="s-lbl">⏳ 미체크</div><div class="s-val" style="color:${allUnchecked.length > 0 ? 'var(--danger)' : 'var(--ok)'};">${allUnchecked.length}명</div></div>
+          <div class="summary-box" style="${boxStyle('checked')}" onclick="setAttFilterMode('checked')"><div class="s-lbl">✅ 체크 완료</div><div class="s-val" style="color:var(--ok);">${allCheckedCount}명</div></div>
         </div>`;
 
     if (allUnchecked.length > 0) {
@@ -2979,7 +3021,19 @@ function renderAdminAttendance() {
 
   const filtered = allDayList.filter(s => (!tf || s.teacher === tf) && (!q || s.name.toLowerCase().includes(q) || s.teacher.toLowerCase().includes(q)));
   const filteredUncheckedCnt = filtered.filter(s => !STATE.dayRecords[s.id]).length;
-  const displayList = (ATT_FILTER_MODE === 'unchecked') ? filtered.filter(s => !STATE.dayRecords[s.id]) : filtered;
+  const filteredCheckedCnt = filtered.length - filteredUncheckedCnt;
+
+  let displayList;
+  if (ATT_FILTER_MODE === 'unchecked') {
+    displayList = filtered.filter(s => !STATE.dayRecords[s.id]);
+  } else if (ATT_FILTER_MODE === 'checked') {
+    const checkedOnly = filtered.filter(s => Boolean(STATE.dayRecords[s.id]));
+    const specialChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status !== '출석');
+    const basicChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status === '출석');
+    displayList = [...specialChecked, ...basicChecked];
+  } else {
+    displayList = filtered;
+  }
 
   CURRENT_ATT_LIST = displayList;
   const visibleSet = new Set(displayList.map(s => s.id));
@@ -2993,7 +3047,7 @@ function renderAdminAttendance() {
     ? extraList.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.teacher)} · 잔여 ${s.remaining}회)</option>`).join('')
     : '<option value="">추가할 학생 없음</option>';
 
-  renderBatchAttBar('a-att-batch-bar', displayList, filtered.length, filteredUncheckedCnt);
+  renderBatchAttBar('a-att-batch-bar', displayList, filtered.length, filteredUncheckedCnt, filteredCheckedCnt);
 
   const wrap = document.getElementById('a-att-list');
   if (!filtered.length) {
@@ -3008,11 +3062,21 @@ function renderAdminAttendance() {
       </div>`;
     return;
   }
+  if (!displayList.length && ATT_FILTER_MODE === 'checked') {
+    wrap.innerHTML = `
+      <div class="card empty">
+        아직 출석 체크가 완료된 학생이 없습니다.
+        <div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="setAttFilterMode('all')">전체 학생 보기</button></div>
+      </div>`;
+    return;
+  }
 
-  let html = (filteredUncheckedCnt === 0 && filtered.length > 0)
+  let html = (ATT_FILTER_MODE === 'all' && filteredUncheckedCnt === 0 && filtered.length > 0)
     ? `<div class="att-all-done">🎉 모든 학생(${filtered.length}명)의 출석 체크가 완료되었습니다!</div>`
     : '';
-  html += displayList.map(s => renderAttendanceCard(s, true)).join('');
+  html += (ATT_FILTER_MODE === 'checked')
+    ? renderCheckedGroupedCards(displayList, true)
+    : displayList.map(s => renderAttendanceCard(s, true)).join('');
   wrap.innerHTML = html;
 }
 
@@ -3312,7 +3376,6 @@ function loadSettlement() {
   });
 }
 
-/** 화면 내 단가·기준금액·3.3% 토글 변경 시 즉시 세전/세금(1원 반올림)/실지급액 재계산 */
 function recalcSettlementTotals() {
   const r = LAST_SETTLE_DATA;
   if (!r || !Array.isArray(r.students)) return;
