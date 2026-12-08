@@ -73,6 +73,21 @@
     box-shadow: 0 0 0 1px rgba(37,99,235,0.2);
   }
 
+  /* 이전 날짜 미체크 알림 카드 */
+  .missed-alert-card {
+    background: #fffaf5; border: 1px solid #fed7aa; border-left: 4px solid #ea580c;
+    border-radius: 12px; padding: 11px 12px; margin-bottom: 10px;
+  }
+  .missed-alert-list {
+    margin-top: 7px; max-height: 210px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .missed-alert-row {
+    background: #fff; border: 1px solid #fed7aa; border-radius: 8px; padding: 7px 9px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 12px; line-height: 1.4;
+  }
+
   /* B안 순수 아코디언 출석 카드 */
   .card.att-acc-card {
     padding: 10px 12px;
@@ -441,6 +456,7 @@
       <input type="date" id="t-date" onchange="reloadWithDate(this.value)">
       <button class="btn btn-outline btn-sm" onclick="goTodayDate()">오늘</button>
     </div>
+    <div id="t-missed-alerts"></div>
     <div id="t-live-summary"></div>
     <div id="t-batch-bar"></div>
     <div id="t-list"></div>
@@ -516,6 +532,7 @@
         <input type="date" id="a-att-date" onchange="reloadWithDate(this.value, 'att')">
         <button class="btn btn-outline btn-sm" onclick="goTodayDate('att')">오늘</button>
       </div>
+      <div id="a-att-missed-alerts"></div>
       <div id="a-att-live-summary"></div>
       <div style="display:flex; gap:6px; margin-bottom:10px;">
         <input id="att-search" placeholder="학생 이름 검색..." oninput="renderAdminAttendance()" style="padding:8px 10px; font-size:13px;">
@@ -823,7 +840,7 @@ let SCHED_TO_ADD = new Set();
 let ATT_SELECTED = new Set();
 let ATT_EXPANDED_IDS = new Set(); // B안 아코디언 펼쳐진 학생 ID
 let ATT_FILTER_MODE = 'all';      // 'all' | 'unchecked'
-let PENDING_EXPAND_SID = '';      // 이력 → 변경 이동 시 자동 펼칠 학생 ID
+let PENDING_EXPAND_SID = '';      // 이력·미체크 알림 이동 시 자동 펼칠 학생 ID
 let BATCH_ATT_STATUS = '출석';
 let CURRENT_ATT_LIST = [];
 let EXTRA_TEACHER_IDS = new Set();
@@ -1260,6 +1277,9 @@ function mergePartialIntoState(targetState, res) {
         targetState.pendingSchedulesByStu[sid] = res.pendingSchedulesByStu[sid];
       });
     }
+    if (Array.isArray(res.missedAttendanceAlerts)) {
+      targetState.missedAttendanceAlerts = res.missedAttendanceAlerts;
+    }
   } else if (res.kind === 'removeSchedule') {
     if (targetState.targetDate === res.date) {
       targetState.scheduledIds = (targetState.scheduledIds || []).filter(id => id !== res.studentId);
@@ -1271,6 +1291,9 @@ function mergePartialIntoState(targetState, res) {
       targetState.pendingSchedulesByStu[res.studentId] =
         normalizePendingList(targetState.pendingSchedulesByStu[res.studentId])
           .filter(it => it.date !== res.date);
+    }
+    if (Array.isArray(res.missedAttendanceAlerts)) {
+      targetState.missedAttendanceAlerts = res.missedAttendanceAlerts;
     }
   }
 }
@@ -1365,6 +1388,13 @@ function replayOptimisticState() {
   const next = deepClone(CONFIRMED_STATE);
 
   OP_QUEUE.forEach(op => {
+    // 과거 날짜 미체크 알림 즉시 반영
+    if ((op.type === 'markAtt' || op.type === 'removeSched') && Array.isArray(next.missedAttendanceAlerts)) {
+      next.missedAttendanceAlerts = next.missedAttendanceAlerts.filter(
+        m => !(m.date === op.date && m.studentId === op.studentId)
+      );
+    }
+
     if (op.date && next.targetDate !== op.date) return;
 
     if (op.type === 'markAtt') {
@@ -1935,6 +1965,86 @@ function renderApp() {
   }
 }
 
+/* ================= 이전 날짜 출석 미체크 알림 (최근 30일 · 강사/운영자 공용) ================= */
+
+function renderMissedAlertsBox(list, isAdmin) {
+  if (!Array.isArray(list) || list.length === 0) return '';
+
+  const rowsHtml = list.map(m => {
+    const dayTxt = `${m.date.slice(5)}(${getWeekdayKor(m.date)})`;
+    const tTag = isAdmin && m.teacher ? `<span class="badge badge-gray">${esc(m.teacher)}</span>` : '';
+    const stTag = m.studentStatus && m.studentStatus !== '재원'
+      ? `<span class="badge badge-orange">${esc(m.studentStatus)}</span>`
+      : '';
+    const crTag = m.credits && m.credits !== 1
+      ? `<span class="badge badge-purple">${m.credits}회</span>`
+      : '';
+    const cancelBtn = isAdmin
+      ? `<button type="button" class="btn btn-outline btn-sm" style="color:var(--danger); border-color:#fecaca; padding:4px 7px; font-size:11px; white-space:nowrap;" onclick="cancelMissedSchedule('${esc(m.date)}', '${esc(m.studentId)}', '${esc(m.studentName)}')">배정취소</button>`
+      : '';
+
+    return `
+      <div class="missed-alert-row">
+        <div style="min-width:0;">
+          <b>${esc(dayTxt)}</b> · <b>${esc(m.studentName)}</b> ${tTag} ${stTag} ${crTag}
+        </div>
+        <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+          <button type="button" class="btn btn-warn btn-sm" style="width:auto; padding:4px 8px; font-size:11px; white-space:nowrap;" onclick="jumpToAttendanceTarget('${esc(m.date)}', '${esc(m.studentId)}')">출석 이동</button>
+          ${cancelBtn}
+        </div>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="missed-alert-card">
+      <div style="font-weight:800; font-size:13px; color:#c2410c;">⚠️ 이전 날짜 출석 미체크 (${list.length}건 · 최근 30일)</div>
+      <div class="stu-meta" style="margin-top:2px; color:#9a3412;">과거 배정 중 아직 출석 체크되지 않은 수업입니다. 눌러서 바로 체크해 주세요.</div>
+      <div class="missed-alert-list">${rowsHtml}</div>
+    </div>`;
+}
+
+function jumpToAttendanceTarget(dateStr, sid) {
+  if (!dateStr) return;
+  if (STATE && STATE.user && STATE.user.role === 'admin') {
+    const sel = document.getElementById('att-teacher-filter');
+    const search = document.getElementById('att-search');
+    if (sel) sel.value = '';
+    if (search) search.value = '';
+    jumpToAdminAttDate(dateStr, sid);
+    return;
+  }
+  PENDING_EXPAND_SID = sid || '';
+  if (STATE && STATE.targetDate === dateStr && sid) {
+    ATT_FILTER_MODE = 'all';
+    ATT_EXPANDED_IDS.add(sid);
+    PENDING_EXPAND_SID = '';
+    renderTeacherPanel();
+    return;
+  }
+  reloadWithDate(dateStr, 'teacher');
+}
+
+function cancelMissedSchedule(dateStr, sid, stuName) {
+  if (!confirm(`[${dateStr} (${getWeekdayKor(dateStr)}) · ${stuName}]\n과거 미체크 배정을 취소할까요? (단순 오배정·수업 취소 건 정리용)`)) {
+    return;
+  }
+  runAfterQueue(() => {
+    showLoad(true, `[${stuName}] 과거 배정 취소 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${stuName}] ${dateStr.slice(5)} 배정 취소 완료`);
+        renderApp();
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert(err.message);
+      })
+      .removeScheduleStudent(AUTH, dateStr, sid);
+  });
+}
+
 /* ================= 공통 출석 툴바(필터·모두펼치기/접기·일괄체크) & B안 아코디언 카드 ================= */
 
 function rerenderActiveAttView() {
@@ -2141,6 +2251,11 @@ function renderAttendanceCard(s, showTeacherMeta) {
 /* ================= 강사 화면 ================= */
 
 function renderTeacherPanel() {
+  const missedWrap = document.getElementById('t-missed-alerts');
+  if (missedWrap) {
+    missedWrap.innerHTML = renderMissedAlertsBox(STATE.missedAttendanceAlerts || [], false);
+  }
+
   const showIds = new Set([...STATE.scheduledIds, ...Object.keys(STATE.dayRecords), ...EXTRA_TEACHER_IDS]);
   // 가나다순 완전 고정 (체크해도 위치 이동 없음)
   const rawList = STATE.students
@@ -3055,6 +3170,18 @@ function toggleAdminAttTeacherFilter(teacherName) {
 }
 
 function renderAdminAttendance() {
+  const missedList = STATE.missedAttendanceAlerts || [];
+  const attTabBtn = document.getElementById('tab-att');
+  if (attTabBtn) {
+    attTabBtn.innerHTML = missedList.length > 0
+      ? `✅ 출석 <span class="badge badge-red" style="padding:1px 5px; font-size:10px; vertical-align:middle;">${missedList.length}</span>`
+      : '✅ 출석';
+  }
+  const missedWrap = document.getElementById('a-att-missed-alerts');
+  if (missedWrap) {
+    missedWrap.innerHTML = renderMissedAlertsBox(missedList, true);
+  }
+
   const q = (document.getElementById('att-search').value || '').trim().toLowerCase();
   const tf = document.getElementById('att-teacher-filter').value;
 
