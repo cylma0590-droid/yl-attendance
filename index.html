@@ -2910,7 +2910,6 @@ function renderAdminAlerts() {
       const schedCredits = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
       return { stu: s, pendingItems, schedCredits };
 
-        const rInfo = getStudentRoundInfo(s, { mode: 'status' });
     });
 
   const uniqueAlertMap = new Map();
@@ -3046,6 +3045,8 @@ function renderAdminAlerts() {
   html += !expiring.length
     ? `<div class="card empty">기간이 만료되었거나 임박한 학생이 없습니다.</div>`
     : expiring.map(({ stu: s, pendingItems, schedCredits }) => {
+
+        const rInfo = getStudentRoundInfo(s, { mode: 'status' });
         const isExpired = s.expiryDate < STATE.today;
         const expTargetDt = (pendingItems.length > 0 ? pendingItems[pendingItems.length - 1].date : '') || s.expiryDate || STATE.today;
         const expBadge = isExpired
@@ -4529,9 +4530,10 @@ function openChargeModal(sid) {
   CHARGE_TARGET_ID = sid;
   document.getElementById('mc-title').textContent = `💳 ${stu.name} 회차 충전`;
 
-  document.getElementById('mc-info').textContent = `${rInfo ? rInfo.shortText + ' · ' : ''}현재 잔여: ${stu.remaining}회 / 기본 1개월: ${stu.defaultCredits}회`;
 
   const rInfo = getStudentRoundInfo(stu, { mode: 'status' });
+  document.getElementById('mc-info').textContent = `${rInfo ? rInfo.shortText + ' · ' : ''}현재 잔여: ${stu.remaining}회 / 기본 1개월: ${stu.defaultCredits}회`;
+
   document.getElementById('mc-amount').value = stu.defaultCredits;
   document.getElementById('mc-date').value = STATE.today;
   document.getElementById('mc-memo').value = '';
