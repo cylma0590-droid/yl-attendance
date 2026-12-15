@@ -189,6 +189,7 @@
   .badge-gray { background: #f1f5f9; color: #475569; }
   .badge-purple { background: #f3e8ff; color: #7e22ce; }
   .badge-blue { background: #dbeafe; color: #1d4ed8; }
+  .badge-stack { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   .alert-card-purple { border-left: 4px solid #7e22ce; background: #fff; }
   .alert-card-blue { border-left: 4px solid var(--primary); background: #fff; }
   .alert-card-red { border-left: 4px solid var(--danger); background: #fff; }
@@ -1123,6 +1124,243 @@ function remainBadge(rem, status) {
   return `<span class="badge badge-green">잔여 ${rem}회</span>`;
 }
 
+function formatRoundSpanClient(fromUsed, toUsed, req) {
+  const step = round1(toUsed - fromUsed);
+  if (step <= 1 + 1e-6) return `${toUsed}/${req}회차`;
+  if (Math.abs(fromUsed - Math.round(fromUsed)) < 1e-6) {
+    return `${Math.round(fromUsed) + 1}~${toUsed}/${req}회차`;
+  }
+  return `${fromUsed}→${toUsed}/${req}회차`;
+}
+
+function getCycleBaseStateClient(stu, targetDate) {
+  const def = Math.max(1, round1(Number(stu && stu.defaultCredits) || 4));
+  const carry = Math.max(0, round1(Number(stu && stu.carryover) || 0));
+  const refDate = targetDate || (STATE && STATE.today) || getLocalTodayKST();
+
+  if (stu.cycleStartDate && stu.expiryDate && refDate > stu.expiryDate) {
+    const curReq = stu.cycleRequired > 0 ? round1(stu.cycleRequired) : def;
+    const curUsed = Math.max(0, round1(stu.cycleUsed || 0));
+    const unfinished = Math.max(0, round1(curReq - curUsed));
+    return { used: 0, req: round1(def + unfinished), def: def, isExpiredReset: true };
+  }
+
+  if (stu.cycleStartDate && stu.cycleRequired > 0) {
+    return {
+      used: Math.max(0, round1(stu.cycleUsed || 0)),
+      req: round1(stu.cycleRequired),
+      def: def,
+      isExpiredReset: false
+    };
+  }
+
+  const rem = round1(stu.remaining || 0);
+  if (rem > 0) {
+    const remMod = round1(rem % def);
+    if (remMod > 1e-6 && carry <= 0) {
+      return { used: round1(def - remMod), req: def, def: def, isExpiredReset: false };
+    }
+    return { used: 0, req: round1(def + carry), def: def, isExpiredReset: false };
+  }
+
+  if (rem < -1e-6) {
+    const over = round1(-rem);
+    const mod = round1(over % def);
+    return { used: mod, req: def, def: def, isExpiredReset: false };
+  }
+
+  return { used: 0, req: round1(def + carry), def: def, isExpiredReset: false };
+}
+
+function getStudentRoundInfo(stu, opts) {
+  if (!stu || stu.status === '퇴원' || stu.status === '휴원') return null;
+  const o = opts || {};
+  const mode = o.mode || 'status';
+  const def = Math.max(1, round1(Number(stu.defaultCredits) || 4));
+  const targetDate = o.targetDate || (STATE && STATE.targetDate) || (STATE && STATE.today) || getLocalTodayKST();
+  const rec = o.rec || null;
+
+  if ((mode === 'att' || mode === 'schedule') && rec) {
+    const ded = round1(rec.deduct || 0);
+    if (ded <= 0) {
+      const base = getCycleBaseStateClient(stu, targetDate);
+      const label = base.used > 1e-6 ? `현재 ${base.used}/${base.req}회차` : `다음 1/${base.req}회차`;
+      const isUnpaid = stu.remaining < -1e-6;
+      const cls = isUnpaid ? 'badge-red' : 'badge-gray';
+      const color = isUnpaid ? '#dc2626' : '#475569';
+      return {
+        label: label,
+        shortText: label,
+        cls: cls,
+        color: color,
+        inlineHtml: `<span style="color:${color}; font-weight:700;">${esc(label)}</span>`,
+        endTagHtml: '',
+        isCycleEnd: false,
+        isPrepaidEnd: false,
+        isUnpaid: isUnpaid
+      };
+    }
+
+    const isUnpaid = stu.remaining < -1e-6;
+    let spanTxt = '';
+    let isCycleEnd = false;
+    if (stu.cycleStartDate && stu.cycleRequired > 0 && stu.cycleUsed > 1e-6) {
+      const curReq = round1(stu.cycleRequired);
+      const curUsed = round1(stu.cycleUsed);
+      const fromUsed = Math.max(0, round1(curUsed - ded));
+      spanTxt = formatRoundSpanClient(fromUsed, curUsed, curReq);
+      isCycleEnd = curUsed >= curReq - 1e-6;
+    } else {
+      const curReq = def;
+      const fromUsed = Math.max(0, round1(curReq - ded));
+      spanTxt = formatRoundSpanClient(fromUsed, curReq, curReq);
+      isCycleEnd = true;
+    }
+
+    const label = `${spanTxt} 완료`;
+    const cls = isUnpaid ? 'badge-red' : (isCycleEnd ? 'badge-purple' : 'badge-blue');
+    const color = isUnpaid ? '#dc2626' : (isCycleEnd ? '#7e22ce' : '#2563eb');
+    return {
+      label: label,
+      shortText: label,
+      cls: cls,
+      color: color,
+      inlineHtml: `<span style="color:${color}; font-weight:700;">${esc(label)}</span>`,
+      endTagHtml: '',
+      isCycleEnd: isCycleEnd,
+      isPrepaidEnd: false,
+      isUnpaid: isUnpaid
+    };
+  }
+
+  if (mode === 'att' || mode === 'schedule') {
+    const cr = round1(Number(o.credits) > 0 ? Number(o.credits) : 1);
+    const pendingItems = Array.isArray(o.pendingItems) ? o.pendingItems : [];
+    const creditsBefore = pendingItems.reduce((sum, it) => {
+      if (it && it.date && it.date < targetDate) return round1(sum + (Number(it.credits) || 1));
+      return sum;
+    }, 0);
+
+    const base = getCycleBaseStateClient(stu, targetDate);
+    let curUsed = base.used;
+    let curReq = base.req;
+
+    let remBefore = creditsBefore;
+    let guard = 0;
+    while (remBefore > 1e-6 && guard < 10) {
+      guard++;
+      const leftInCycle = Math.max(0, round1(curReq - curUsed));
+      if (remBefore >= leftInCycle - 1e-6 && leftInCycle > 1e-6) {
+        remBefore = round1(remBefore - leftInCycle);
+        curUsed = 0;
+        curReq = def;
+      } else {
+        curUsed = round1(curUsed + remBefore);
+        remBefore = 0;
+      }
+    }
+
+    const endUsed = round1(curUsed + cr);
+    let spanTxt = '';
+    let isCycleEnd = false;
+    if (endUsed <= curReq + 1e-6) {
+      spanTxt = formatRoundSpanClient(curUsed, endUsed, curReq);
+      isCycleEnd = endUsed >= curReq - 1e-6;
+    } else {
+      const excess = round1(endUsed - curReq);
+      const firstPart = formatRoundSpanClient(curUsed, curReq, curReq).replace(/회차$/, '');
+      const secondPart = formatRoundSpanClient(0, excess, def);
+      spanTxt = `${firstPart}→${secondPart}`;
+      isCycleEnd = true;
+    }
+
+    const projRem = round1((stu.remaining || 0) - creditsBefore - cr);
+    const isUnpaid = projRem < -1e-6;
+    const isPrepaidEnd = isCycleEnd && !isUnpaid && projRem > 0.5 + 1e-6;
+    const prefix = mode === 'schedule' ? '예정' : '이번';
+    const label = `${prefix} ${spanTxt}`;
+
+    let cls = 'badge-blue';
+    let color = '#2563eb';
+    let endTagHtml = '';
+    if (isUnpaid) {
+      cls = 'badge-red';
+      color = '#dc2626';
+      if (isCycleEnd) endTagHtml = '<span class="badge badge-red">막회차·미납</span>';
+    } else if (isPrepaidEnd) {
+      cls = 'badge-green';
+      color = '#15803d';
+      endTagHtml = '<span class="badge badge-green">💚 선납·막회차</span>';
+    } else if (isCycleEnd) {
+      cls = 'badge-purple';
+      color = '#7e22ce';
+      endTagHtml = '<span class="badge badge-purple">🔔 막회차</span>';
+    }
+
+    return {
+      label: label,
+      shortText: label,
+      cls: cls,
+      color: color,
+      inlineHtml: `<span style="color:${color}; font-weight:700;">${esc(label)}</span>`,
+      endTagHtml: endTagHtml,
+      isCycleEnd: isCycleEnd,
+      isPrepaidEnd: isPrepaidEnd,
+      isUnpaid: isUnpaid
+    };
+  }
+
+  const todayStr = (STATE && STATE.today) || getLocalTodayKST();
+  const base = getCycleBaseStateClient(stu, o.targetDate || todayStr);
+  const rem = round1(stu.remaining || 0);
+  const isUnpaid = rem < -1e-6;
+
+  let label = '';
+  let cls = 'badge-blue';
+  let color = '#2563eb';
+
+  if (isUnpaid) {
+    const shownUsed = base.used > 1e-6 ? base.used : base.req;
+    label = `미납 ${shownUsed}/${base.req}회차`;
+    cls = 'badge-red';
+    color = '#dc2626';
+  } else if (base.isExpiredReset) {
+    label = `다음 1/${base.req}회차`;
+    cls = 'badge-purple';
+    color = '#7e22ce';
+  } else if (base.used > 1e-6) {
+    label = `진행 ${base.used}/${base.req}회차`;
+    cls = 'badge-blue';
+    color = '#2563eb';
+  } else if (rem <= 0 && stu.lastDate) {
+    label = `${base.req}/${base.req}회차 완료`;
+    cls = 'badge-gray';
+    color = '#475569';
+  } else {
+    label = `다음 1/${base.req}회차`;
+    cls = 'badge-gray';
+    color = '#475569';
+  }
+
+  return {
+    label: label,
+    shortText: label,
+    cls: cls,
+    color: color,
+    inlineHtml: `<span style="color:${color}; font-weight:700;">${esc(label)}</span>`,
+    endTagHtml: '',
+    isCycleEnd: false,
+    isPrepaidEnd: false,
+    isUnpaid: isUnpaid
+  };
+}
+
+function roundBadge(stu, opts) {
+  const info = getStudentRoundInfo(stu, opts);
+  if (!info) return '';
+  return `<span class="badge ${info.cls}">${esc(info.label)}</span>`;
+}
+
 function attStatusPill(rec) {
   if (!rec) return '<span class="badge badge-orange">미체크</span>';
   const st = rec.status || '';
@@ -1413,6 +1651,60 @@ function executeQueueOp(op, ok, fail) {
   }
 }
 
+function applyOptimisticCycleDelta_(stu, delta, opDate) {
+  const d = round1(delta);
+  if (!stu || !d) return;
+  const def = Math.max(1, round1(Number(stu.defaultCredits) || 4));
+  if (d > 0) {
+    const base = getCycleBaseStateClient(stu, opDate);
+    let nextUsed = round1(base.used + d);
+    let nextReq = base.req;
+    let guard = 0;
+    while (nextUsed >= nextReq - 1e-6 && guard < 10) {
+      guard++;
+      const excess = round1(nextUsed - nextReq);
+      if (excess > 1e-6) {
+        nextUsed = excess;
+        nextReq = def;
+        stu.cycleStartDate = opDate;
+        stu.carryover = 0;
+      } else {
+        nextUsed = 0;
+        nextReq = 0;
+        stu.cycleStartDate = '';
+        stu.carryover = 0;
+        break;
+      }
+    }
+    if (nextUsed > 1e-6) {
+      stu.cycleStartDate = base.isExpiredReset ? opDate : (stu.cycleStartDate || opDate);
+      stu.cycleUsed = nextUsed;
+      stu.cycleRequired = nextReq;
+    } else {
+      stu.cycleUsed = 0;
+      stu.cycleRequired = 0;
+    }
+  } else {
+    if (stu.cycleStartDate && stu.cycleUsed > 1e-6) {
+      const back = round1(stu.cycleUsed + d);
+      if (back > 1e-6) {
+        stu.cycleUsed = back;
+      } else {
+        stu.cycleUsed = 0;
+        stu.cycleRequired = 0;
+        stu.cycleStartDate = '';
+      }
+    } else if (!stu.cycleStartDate) {
+      const back = round1(def + d);
+      if (back > 1e-6 && back < def - 1e-6) {
+        stu.cycleStartDate = opDate;
+        stu.cycleUsed = back;
+        stu.cycleRequired = def;
+      }
+    }
+  }
+}
+
 function replayOptimisticState() {
   if (!CONFIRMED_STATE) return;
   const next = deepClone(CONFIRMED_STATE);
@@ -1432,6 +1724,7 @@ function replayOptimisticState() {
       const newDed = DEDUCT_MAP_CLIENT[op.status] != null ? DEDUCT_MAP_CLIENT[op.status] : 0;
       if (stu) {
         stu.remaining = round1(stu.remaining + prevDed - newDed);
+        applyOptimisticCycleDelta_(stu, round1(newDed - prevDed), op.date);
         if (stu.rawStatus === '퇴원예정' && stu.remaining <= 0) stu.status = '퇴원';
         else if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
       }
@@ -1446,6 +1739,7 @@ function replayOptimisticState() {
       if (prevRec) {
         if (stu) {
           stu.remaining = round1(stu.remaining + Number(prevRec.deduct || 0));
+          applyOptimisticCycleDelta_(stu, -Number(prevRec.deduct || 0), op.date);
           if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
         }
         delete next.dayRecords[op.studentId];
@@ -2291,10 +2585,20 @@ function renderAttendanceCard(s, showTeacherMeta) {
   const extraTag = showTeacherMeta && !isSched ? '<span class="badge badge-gray">배정외</span>' : '';
   const schedCrTag = (isSched && schedCr !== 1) ? `<span class="badge badge-purple">📌 예정 ${schedCr}회</span>` : '';
 
+  const pendingMap = (STATE && STATE.pendingSchedulesByStu) || {};
+  const pendingItems = normalizePendingList(pendingMap[s.id]);
+  const attRoundOpts = { mode: 'att', targetDate: STATE.targetDate, credits: schedCr, rec: rec, pendingItems: pendingItems };
+  const roundInfo = getStudentRoundInfo(s, attRoundOpts);
+  const roundInlinePart = roundInfo ? ` · ${roundInfo.inlineHtml}` : '';
+  const roundEndTag = roundInfo ? roundInfo.endTagHtml : '';
+
   const remTextColor = s.remaining <= 0 ? '#dc2626' : (s.remaining <= 1.5 ? '#b45309' : '#475569');
+
   const compactSub = showTeacherMeta
-    ? `${esc(s.teacher || '-')} · <span style="color:${remTextColor}; font-weight:700;">잔여 ${s.remaining}회</span>${s.carryover > 0 ? ` · <span style="color:#2563eb; font-weight:700;">이월 ${s.carryover}회</span>` : ''}`
-    : `요일 ${esc(s.days || '-')} · <span style="color:${remTextColor}; font-weight:700;">잔여 ${s.remaining}회</span>${s.carryover > 0 ? ` · <span style="color:#2563eb; font-weight:700;">이월 ${s.carryover}회</span>` : ''}`;
+
+    ? `${esc(s.teacher || '-')}${roundInlinePart} · <span style="color:${remTextColor}; font-weight:700;">잔여 ${s.remaining}회</span>${s.carryover > 0 ? ` · <span style="color:#2563eb; font-weight:700;">이월 ${s.carryover}회</span>` : ''}`
+
+    : `요일 ${esc(s.days || '-')}${roundInlinePart} · <span style="color:${remTextColor}; font-weight:700;">잔여 ${s.remaining}회</span>${s.carryover > 0 ? ` · <span style="color:#2563eb; font-weight:700;">이월 ${s.carryover}회</span>` : ''}`;
 
   let bodyHtml = '';
   if (isExp) {
@@ -2314,7 +2618,8 @@ function renderAttendanceCard(s, showTeacherMeta) {
         <div class="att-acc-info">
           <div class="stu-meta" style="margin-top:0;">${detailLine}</div>
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-            ${remainBadge(s.remaining, s.status)}
+
+            ${roundBadge(s, attRoundOpts)}${remainBadge(s.remaining, s.status)}
             <button type="button" class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 이력</button>
           </div>
         </div>
@@ -2330,7 +2635,8 @@ function renderAttendanceCard(s, showTeacherMeta) {
         <input type="checkbox" class="att-chk" ${isSel ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleAttSelect('${esc(s.id)}', this.checked)">
         <div class="att-acc-trigger" onclick="toggleAttExpand('${esc(s.id)}')">
           <div class="att-acc-left">
-            <div class="att-acc-name">${esc(s.name)} ${schedCrTag} ${statusBadge(s.status)} ${extraTag}</div>
+
+            <div class="att-acc-name">${esc(s.name)} ${roundEndTag} ${schedCrTag} ${statusBadge(s.status)} ${extraTag}</div>
             <div class="att-acc-sub">${compactSub}</div>
           </div>
           <div class="att-acc-right">
@@ -2401,7 +2707,11 @@ function renderTeacherPanel() {
 
   const extraSel = document.getElementById('t-extra-stu');
   extraSel.innerHTML = extraList.length
-    ? extraList.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.status === '퇴원예정' ? ' [퇴원예정]' : ''} (잔여 ${s.remaining}회)</option>`).join('')
+
+    ? extraList.map(s => {
+        const rInfo = getStudentRoundInfo(s, { mode: 'att', targetDate: STATE.targetDate, credits: 1 });
+        return `<option value="${esc(s.id)}">${esc(s.name)}${s.status === '퇴원예정' ? ' [퇴원예정]' : ''} (${rInfo ? rInfo.shortText + ' · ' : ''}잔여 ${s.remaining}회)</option>`;
+      }).join('')
     : '<option value="">추가할 학생 없음</option>';
 
   const boxStyle = (mode) => `cursor:pointer;${ATT_FILTER_MODE === mode ? ' border-color:var(--primary); background:#eff6ff;' : ''}`;
@@ -2599,6 +2909,8 @@ function renderAdminAlerts() {
       const pendingItems = normalizePendingList(pendingMap[s.id]);
       const schedCredits = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
       return { stu: s, pendingItems, schedCredits };
+
+        const rInfo = getStudentRoundInfo(s, { mode: 'status' });
     });
 
   const uniqueAlertMap = new Map();
@@ -2691,7 +3003,8 @@ function renderAdminAlerts() {
                 ${pendingBadgeHtml(pendingItems, schedCredits)}
                 <div style="margin-top:6px;">${renderNotionBadge(s)}</div>
               </div>
-              <div>${remainBadge(s.remaining, s.status)}</div>
+
+              <div class="badge-stack">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
             </div>
             <div class="row-actions">
               ${renderNotionPushBtn(s, targetDt, autoRound)}
@@ -2717,7 +3030,8 @@ function renderAdminAlerts() {
                 ${pendingBadgeHtml(pendingItems, schedCredits)}
                 <div style="margin-top:6px;">${renderNotionBadge(s)}</div>
               </div>
-              <div>${remainBadge(s.remaining, s.status)}</div>
+
+              <div class="badge-stack">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
             </div>
             <div class="row-actions">
               ${renderNotionPushBtn(s, lastSchedDate, autoRound)}
@@ -2750,7 +3064,8 @@ function renderAdminAlerts() {
             <div class="stu-top">
               <div>
                 <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)}</div>
-                <div class="stu-meta">담당: ${esc(s.teacher)} · 1회차: ${s.cycleStartDate.slice(5)} · 잔여 ${s.remaining}회${extReasonText(s)}</div>
+
+                <div class="stu-meta">담당: ${esc(s.teacher)} · 1회차: ${s.cycleStartDate.slice(5)}${rInfo ? ' · ' + esc(rInfo.shortText) : ''} · 잔여 ${s.remaining}회${extReasonText(s)}</div>
                 ${pendingBadgeHtml(pendingItems, schedCredits)}
                 ${subNote}
                 ${s.status === '재원' ? `<div style="margin-top:6px;">${renderNotionBadge(s)}</div>` : ''}
@@ -2780,7 +3095,8 @@ function renderAdminAlerts() {
                 ${matchedStu ? ` · 담당: ${esc(matchedStu.teacher)}` : ' · 출석부 학생 매칭 안 됨'}
               </div>
             </div>
-            <div>${matchedStu ? remainBadge(matchedStu.remaining, matchedStu.status) : '<span class="badge badge-gray">미매칭</span>'}</div>
+
+            <div>${matchedStu ? `<div class="badge-stack">${roundBadge(matchedStu, { mode: 'status' })}${remainBadge(matchedStu.remaining, matchedStu.status)}</div>` : '<span class="badge badge-gray">미매칭</span>'}</div>
           </div>
           ${matchedStu ? `<div class="row-actions"><button class="btn btn-outline btn-sm" onclick="openHistory('${esc(matchedStu.id)}')">📋 출석부 확인</button></div>` : ''}
         </div>`;
@@ -3047,6 +3363,10 @@ function renderScheduleList() {
       const prepaidTag = prepaidInfo ? `<span class="badge badge-green">💚 선납·${prepaidInfo.cycleReq}회차끝</span>` : '';
       const prepaidMeta = prepaidInfo ? ` · <b style="color:#047857;">선납 잔여 +${prepaidInfo.prepaidRemaining}회</b>` : '';
 
+      const schedRoundOpts = { mode: 'schedule', targetDate: STATE.targetDate, credits: cr, rec: rec, pendingItems: pendingItems };
+      const schedRoundInfo = getStudentRoundInfo(s, schedRoundOpts);
+      const schedEndTag = (!prepaidInfo && schedRoundInfo) ? schedRoundInfo.endTagHtml : '';
+
       const crOptions = [0.5, 1, 1.5, 2, 2.5, 3];
       if (!crOptions.includes(cr)) crOptions.push(cr);
       crOptions.sort((a, b) => a - b);
@@ -3054,14 +3374,16 @@ function renderScheduleList() {
       return `
         <div class="sched-done-item">
           <div style="min-width:0;">
-            <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${statusBadge(s.status)} ${recTag}</div>
+
+            <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
             <div class="stu-meta">${esc(s.teacher)} · 요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
           </div>
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
             <select class="sched-cr-sel ${cr !== 1 ? 'non-default' : ''}" title="예정 회차" onchange="changeScheduledCredits('${esc(s.id)}', this.value)">
               ${crOptions.map(v => `<option value="${v}" ${v === cr ? 'selected' : ''}>${v}회</option>`).join('')}
             </select>
-            ${remainBadge(s.remaining, s.status)}
+
+            <div class="badge-stack">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
             <button class="btn-x" title="배정 취소" onclick="removeScheduledOne('${esc(s.id)}')">✕</button>
           </div>
         </div>`;
@@ -3080,7 +3402,8 @@ function renderScheduleList() {
               <div class="stu-meta">${esc(s.teacher)} · 요일: ${esc(s.days || '미지정')}</div>
             </div>
           </div>
-          <div>${remainBadge(s.remaining, s.status)}</div>
+
+          <div class="badge-stack">${roundBadge(s, { mode: 'status', targetDate: STATE.targetDate })}${remainBadge(s.remaining, s.status)}</div>
         </label>`).join('');
 
   updateAddScheduleBtn();
@@ -3235,7 +3558,11 @@ function renderAdminAttendance() {
     .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 
   document.getElementById('a-att-extra-stu').innerHTML = extraList.length
-    ? extraList.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.teacher)} · 잔여 ${s.remaining}회)</option>`).join('')
+
+    ? extraList.map(s => {
+        const rInfo = getStudentRoundInfo(s, { mode: 'att', targetDate: STATE.targetDate, credits: 1 });
+        return `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.teacher)} · ${rInfo ? rInfo.shortText + ' · ' : ''}잔여 ${s.remaining}회)</option>`;
+      }).join('')
     : '<option value="">추가할 학생 없음</option>';
 
   renderBatchAttBar('a-att-batch-bar', displayList, filtered.length, uncheckedCnt, checkedCnt);
@@ -3305,7 +3632,8 @@ function renderStudentList() {
             <div class="stu-meta">담당: ${esc(s.teacher)} · 요일: ${esc(s.days || '-')} · 기본 <b>${s.defaultCredits}회</b>${feeTxt}${courseTxt}${periodTxt}${carryTxt}</div>
             ${s.memo ? `<div class="stu-meta">메모: ${esc(s.memo)}</div>` : ''}
           </div>
-          <div>${remainBadge(s.remaining, s.status)}</div>
+
+          <div class="badge-stack">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
         </div>
         ${carryBoxes}
         <div class="row-actions">
@@ -4136,7 +4464,8 @@ function openHistory(sid) {
         let html = `
           <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <span class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${s.monthlyFee > 0 ? ' · 월 ' + fmtWon(s.monthlyFee) : ''}${s.expiryDate ? ` · 기한 ~${s.expiryDate.slice(5)}${extReasonText(s)}` : ''}</span>
-            ${remainBadge(s.remaining, s.status)}
+
+            <div class="badge-stack" style="flex-shrink:0;">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
           </div>
           <div style="font-weight:700; margin:10px 0 6px;">📅 날짜별 출석 기록 (${res.attendance.length}건)</div>`;
 
@@ -4199,7 +4528,10 @@ function openChargeModal(sid) {
   if (!stu) return;
   CHARGE_TARGET_ID = sid;
   document.getElementById('mc-title').textContent = `💳 ${stu.name} 회차 충전`;
-  document.getElementById('mc-info').textContent = `현재 잔여: ${stu.remaining}회 / 기본 1개월: ${stu.defaultCredits}회`;
+
+  document.getElementById('mc-info').textContent = `${rInfo ? rInfo.shortText + ' · ' : ''}현재 잔여: ${stu.remaining}회 / 기본 1개월: ${stu.defaultCredits}회`;
+
+  const rInfo = getStudentRoundInfo(stu, { mode: 'status' });
   document.getElementById('mc-amount').value = stu.defaultCredits;
   document.getElementById('mc-date').value = STATE.today;
   document.getElementById('mc-memo').value = '';
