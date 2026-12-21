@@ -189,6 +189,7 @@
   .badge-gray { background: #f1f5f9; color: #475569; }
   .badge-purple { background: #f3e8ff; color: #7e22ce; }
   .badge-blue { background: #dbeafe; color: #1d4ed8; }
+
   .badge-stack { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   .alert-card-purple { border-left: 4px solid #7e22ce; background: #fff; }
   .alert-card-blue { border-left: 4px solid var(--primary); background: #fff; }
@@ -306,6 +307,23 @@
   .att-btn.sel-abs { background: #dc2626; color: #fff; border-color: #dc2626; }
   .att-btn.sel-mk { background: #2563eb; color: #fff; border-color: #2563eb; }
   .att-btn.sel-half { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+
+  .att-btn.att-rec-att { background: #f5f3ff; border-color: #a855f7; color: #6b21a8; font-weight: 700; }
+  .att-btn.att-rec-att.sel-half, .att-btn.att-rec-att.sel-ok { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+  .att-btn.att-rec-abs { background: #fef2f2; border-color: #f87171; color: #b91c1c; font-weight: 700; }
+  .att-btn.att-rec-abs.sel-abs { background: #dc2626; color: #fff; border-color: #dc2626; }
+  .abs-opt-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+  .abs-opt-btn {
+    padding: 12px 8px; border-radius: 9px; border: 1.5px solid #cbd5e1; background: #fff;
+    font-size: 14px; font-weight: 700; color: #334155; cursor: pointer; text-align: center;
+  }
+  .abs-opt-btn.selected { background: #dc2626; color: #fff; border-color: #dc2626; }
+  .abs-opt-btn .opt-sub { display: block; font-size: 11px; font-weight: 600; margin-top: 2px; opacity: 0.85; }
+  .abs-warn-box {
+    background: #fff7ed; border: 1px solid #fdba74; color: #c2410c;
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; font-weight: 600;
+    margin-bottom: 10px; display: none; line-height: 1.45;
+  }
 
   .stu-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .stu-name { font-size: 16px; font-weight: 700; color: var(--text); }
@@ -758,6 +776,28 @@
   </div>
 </div>
 
+
+<!-- 모달: 당일 결석 차감 회차 선택 -->
+<div id="modal-same-day-abs" class="modal-bg" onclick="if(event.target===this) closeModal('modal-same-day-abs')">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="mabs-title">당일 결석 처리</h3>
+      <button class="btn btn-outline btn-sm" onclick="closeModal('modal-same-day-abs')">닫기</button>
+    </div>
+    <input type="hidden" id="mabs-sid">
+    <input type="hidden" id="mabs-status">
+    <div id="mabs-info" class="hint-box" style="margin-bottom:10px;"></div>
+    <label style="margin-top:0;">차감 회차 선택</label>
+    <div id="mabs-opts" class="abs-opt-grid"></div>
+    <div id="mabs-warn" class="abs-warn-box"></div>
+    <label>사유 / 메모 (선택)</label>
+    <input id="mabs-memo" placeholder="예: 당일 감기 결석, 개인 사정 등" onkeydown="if(event.key==='Enter') submitSameDayAbsModal()">
+    <div style="margin-top:14px;">
+      <button id="mabs-submit-btn" class="btn btn-danger" style="width:100%;" onclick="submitSameDayAbsModal()">당일 결석 저장하기</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // Apps Script 웹앱 배포 URL (새 배포로 주소가 바뀐 경우에만 이 한 줄을 수정하세요)
 const API_URL = 'https://script.google.com/macros/s/AKfycbzYZrQ2KhA7VV84IuwW1V0Vg-ypz8CAjDc072LqX_OCwwbfS3MYlBOe3C7Z-KsnCQSQFQ/exec';
@@ -839,7 +879,10 @@ let ATT_SELECTED = new Set();
 let ATT_EXPANDED_IDS = new Set();
 let ATT_FILTER_MODE = 'all';
 let PENDING_EXPAND_SID = '';
-let BATCH_ATT_STATUS = '출석';
+
+let BATCH_ATT_STATUS = '__AUTO_ATT__';
+let MABS_EXPECTED_CR = 1;
+let MABS_HAS_SCHED = false;
 let CURRENT_ATT_LIST = [];
 let EXTRA_TEACHER_IDS = new Set();
 let EXTRA_ADMIN_ATT_IDS = new Set();
@@ -875,15 +918,69 @@ const SUB_STATUSES = [
   { label: '0.5회 출석 (-0.5)', val: '0.5회 출석', cls: 'sel-half' }
 ];
 const ALL_ATT_STATUSES = [...MAIN_STATUSES, ...SUB_STATUSES];
+
 const DEDUCT_MAP_CLIENT = {
   '출석': 1,
   '당일 결석': 1,
+  '당일 결석(2회)': 2,
+  '당일 결석(1.5회)': 1.5,
+  '당일 결석(0.5회)': 0.5,
   '보강 결석(학생사정)': 0,
   '보강 결석(강사사정)': 0,
   '2회 출석': 2,
   '1.5회 출석': 1.5,
   '0.5회 출석': 0.5
 };
+const SAME_DAY_ABS_OPTIONS = [
+  { val: '당일 결석', deduct: 1, label: '당일 결석 (-1회)' },
+  { val: '당일 결석(1.5회)', deduct: 1.5, label: '당일 결석 (-1.5회)' },
+  { val: '당일 결석(2회)', deduct: 2, label: '당일 결석 (-2회)' },
+  { val: '당일 결석(0.5회)', deduct: 0.5, label: '당일 결석 (-0.5회)' }
+];
+const BATCH_ATT_OPTIONS = [
+  { val: '__AUTO_ATT__', label: '✨ 예정 회차대로 출석 (자동)' },
+  { val: '__AUTO_ABS__', label: '🔴 예정 회차대로 당일 결석 (자동)' },
+  { val: '출석', label: '출석 (-1) 고정' },
+  { val: '2회 출석', label: '2회 출석 (-2) 고정' },
+  { val: '1.5회 출석', label: '1.5회 출석 (-1.5) 고정' },
+  { val: '0.5회 출석', label: '0.5회 출석 (-0.5) 고정' },
+  { val: '당일 결석', label: '당일 결석 (-1) 고정' },
+  { val: '당일 결석(1.5회)', label: '당일 결석 (-1.5) 고정' },
+  { val: '당일 결석(2회)', label: '당일 결석 (-2) 고정' },
+  { val: '당일 결석(0.5회)', label: '당일 결석 (-0.5) 고정' },
+  { val: '보강 결석(학생사정)', label: '보강 결석(학생) (0)' },
+  { val: '보강 결석(강사사정)', label: '보강 결석(강사) (0)' }
+];
+
+function isSameDayAbsStatus(st) {
+  const s = String(st || '').trim();
+  return s === '당일 결석' || s.indexOf('당일 결석(') === 0;
+}
+
+function getExpectedAttStatusForCredits(cr) {
+  const v = round1(cr);
+  if (v === 2) return '2회 출석';
+  if (v === 1.5) return '1.5회 출석';
+  if (v === 0.5) return '0.5회 출석';
+  return '출석';
+}
+
+function getExpectedAbsStatusForCredits(cr) {
+  const v = round1(cr);
+  if (v === 2) return '당일 결석(2회)';
+  if (v === 1.5) return '당일 결석(1.5회)';
+  if (v === 0.5) return '당일 결석(0.5회)';
+  return '당일 결석';
+}
+
+function hasScheduledCreditMismatch(stuId, rec) {
+  if (!rec || !STATE) return false;
+  const ded = round1(rec.deduct || 0);
+  if (ded <= 0) return false;
+  if (!Array.isArray(STATE.scheduledIds) || !STATE.scheduledIds.includes(stuId)) return false;
+  const schedCr = getScheduledCreditsForId(stuId);
+  return Math.abs(schedCr - ded) > 1e-6;
+}
 
 function esc(s) {
   return String(s == null ? '' : s)
@@ -1124,6 +1221,7 @@ function remainBadge(rem, status) {
   return `<span class="badge badge-green">잔여 ${rem}회</span>`;
 }
 
+
 function formatRoundSpanClient(fromUsed, toUsed, req) {
   const step = round1(toUsed - fromUsed);
   if (step <= 1 + 1e-6) return `${toUsed}/${req}회차`;
@@ -1348,7 +1446,7 @@ function getStudentRoundInfo(stu, opts) {
     cls: cls,
     color: color,
     inlineHtml: `<span style="color:${color}; font-weight:700;">${esc(label)}</span>`,
-    endTagHtml: '',
+      endTagHtml: '',
     isCycleEnd: false,
     isPrepaidEnd: false,
     isUnpaid: isUnpaid
@@ -1361,11 +1459,13 @@ function roundBadge(stu, opts) {
   return `<span class="badge ${info.cls}">${esc(info.label)}</span>`;
 }
 
+
 function attStatusPill(rec) {
   if (!rec) return '<span class="badge badge-orange">미체크</span>';
   const st = rec.status || '';
   if (st === '출석') return '<span class="badge badge-green">✅ 출석</span>';
-  if (st === '당일 결석') return '<span class="badge badge-red">당일결석</span>';
+  if (st === '당일 결석') return '<span class="badge badge-red">당일결석(-1)</span>';
+  if (isSameDayAbsStatus(st)) return `<span class="badge badge-red">${esc(st.replace('당일 결석', '당일결석'))}</span>`;
   if (st === '보강 결석(학생사정)') return '<span class="badge badge-blue">보강(학생)</span>';
   if (st === '보강 결석(강사사정)') return '<span class="badge badge-blue">보강(강사)</span>';
   return `<span class="badge badge-purple">✅ ${esc(st)}</span>`;
@@ -1651,6 +1751,7 @@ function executeQueueOp(op, ok, fail) {
   }
 }
 
+
 function applyOptimisticCycleDelta_(stu, delta, opDate) {
   const d = round1(delta);
   if (!stu || !d) return;
@@ -1724,6 +1825,7 @@ function replayOptimisticState() {
       const newDed = DEDUCT_MAP_CLIENT[op.status] != null ? DEDUCT_MAP_CLIENT[op.status] : 0;
       if (stu) {
         stu.remaining = round1(stu.remaining + prevDed - newDed);
+
         applyOptimisticCycleDelta_(stu, round1(newDed - prevDed), op.date);
         if (stu.rawStatus === '퇴원예정' && stu.remaining <= 0) stu.status = '퇴원';
         else if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
@@ -1739,6 +1841,7 @@ function replayOptimisticState() {
       if (prevRec) {
         if (stu) {
           stu.remaining = round1(stu.remaining + Number(prevRec.deduct || 0));
+
           applyOptimisticCycleDelta_(stu, -Number(prevRec.deduct || 0), op.date);
           if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
         }
@@ -1960,7 +2063,8 @@ function doLogout() {
     ATT_EXPANDED_IDS = new Set();
     ATT_FILTER_MODE = 'all';
     PENDING_EXPAND_SID = '';
-    BATCH_ATT_STATUS = '출석';
+
+    BATCH_ATT_STATUS = '__AUTO_ATT__';
     CURRENT_ATT_LIST = [];
     EXTRA_TEACHER_IDS = new Set();
     EXTRA_ADMIN_ATT_IDS = new Set();
@@ -2172,7 +2276,7 @@ function goTomorrowDate(tabContext) {
   reloadWithDate(addDaysStr(STATE.today, 1), tabContext);
 }
 // ===== [여기까지 1/2 파트 — 이 바로 아래에 2/2 파트를 이어 붙여주세요] =====
-  /* ================= 노션 전체 동기화 & 미납 DB 원클릭 등록 ================= */
+/* ================= 노션 전체 동기화 & 미납 DB 원클릭 등록 ================= */
 
 function runNotionSync() {
   if (!STATE || STATE.user.role !== 'admin') return;
@@ -2457,8 +2561,10 @@ function buildFilteredAttendanceList_(baseList) {
     displayList = baseList.filter(s => !STATE.dayRecords[s.id]);
   } else if (ATT_FILTER_MODE === 'checked') {
     const checkedOnly = baseList.filter(s => Boolean(STATE.dayRecords[s.id]));
-    const specialChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status !== '출석');
-    const basicChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status === '출석');
+
+    const specialChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status !== '출석' || hasScheduledCreditMismatch(s.id, STATE.dayRecords[s.id]));
+
+    const basicChecked = checkedOnly.filter(s => STATE.dayRecords[s.id].status === '출석' && !hasScheduledCreditMismatch(s.id, STATE.dayRecords[s.id]));
     displayList = [...specialChecked, ...basicChecked];
   } else {
     displayList = baseList;
@@ -2478,7 +2584,8 @@ function renderBatchAttBar(containerId, displayList, totalCount, uncheckedTotalC
 
   const selCnt = displayList.filter(s => ATT_SELECTED.has(s.id)).length;
   const uncheckedDisplayCnt = displayList.filter(s => !STATE.dayRecords[s.id]).length;
-  const opts = ALL_ATT_STATUSES.map(b =>
+
+  const opts = BATCH_ATT_OPTIONS.map(b =>
     `<option value="${esc(b.val)}" ${BATCH_ATT_STATUS === b.val ? 'selected' : ''}>${esc(b.label)}</option>`
   ).join('');
 
@@ -2537,26 +2644,68 @@ function clearAttSelection() {
   rerenderActiveAttView();
 }
 
+
 function submitBatchAttendance() {
   const targets = CURRENT_ATT_LIST.filter(s => ATT_SELECTED.has(s.id));
   if (!targets.length) return toast('일괄 처리할 학생을 먼저 선택해 주세요.');
 
-  const status = BATCH_ATT_STATUS || '출석';
+
+  const status = BATCH_ATT_STATUS || '__AUTO_ATT__';
+  const isAutoAtt = status === '__AUTO_ATT__';
+  const isAutoAbs = status === '__AUTO_ABS__';
+  const isAutoMode = isAutoAtt || isAutoAbs;
   const ids = targets.map(s => s.id);
   const preview = targets.length === 1
     ? targets[0].name
     : `${targets[0].name} 외 ${targets.length - 1}명 (총 ${targets.length}명)`;
 
+
+  const crCounts = {};
+  targets.forEach(s => {
+    const cr = STATE.scheduledIds.includes(s.id) ? getScheduledCreditsForId(s.id) : 1;
+    crCounts[cr] = (crCounts[cr] || 0) + 1;
+  });
+  const breakdownTxt = Object.keys(crCounts)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map(cr => `예정 ${cr}회: ${crCounts[cr]}명`)
+    .join(' · ');
+
   let memo = '';
-  if (status.includes('결석') || status.includes('0.5') || status.includes('1.5') || status.includes('2회')) {
-    const input = prompt(`[${preview}] → ${status} 일괄 처리\n공통 사유/메모가 있다면 입력해 주세요 (없으면 바로 확인):`, '');
+
+  if (isAutoAtt) {
+    if (!confirm(`[${preview}]\n${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)}) → [예정 회차대로 출석 (자동)] 일괄 처리할까요?\n\n구성: ${breakdownTxt}`)) {
+      return;
+    }
+  } else if (isAutoAbs) {
+    const input = prompt(`[${preview}] → 예정 회차대로 당일 결석 (자동) 일괄 처리\n구성: ${breakdownTxt}\n\n공통 사유/메모가 있다면 입력해 주세요 (없으면 바로 확인):`, '');
     if (input === null) return;
     memo = input.trim();
   } else {
-    if (!confirm(`[${preview}]\n${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)}) → [${status}] 일괄 처리할까요?`)) {
-      return;
+    const fixedDed = DEDUCT_MAP_CLIENT[status] != null ? DEDUCT_MAP_CLIENT[status] : 0;
+    const mismatchList = fixedDed > 0
+      ? targets.filter(s => STATE.scheduledIds.includes(s.id) && Math.abs(getScheduledCreditsForId(s.id) - fixedDed) > 1e-6)
+      : [];
+    const warnLine = mismatchList.length > 0
+      ? `\n\n⚠️ 주의: 예정 회차가 다른 학생 ${mismatchList.length}명이 포함됨\n` +
+        mismatchList.slice(0, 5).map(s => `• ${s.name} (예정 ${getScheduledCreditsForId(s.id)}회)`).join('\n') +
+        (mismatchList.length > 5 ? `\n외 ${mismatchList.length - 5}명` : '')
+      : '';
+
+    if (status.includes('결석') || status.includes('0.5') || status.includes('1.5') || status.includes('2회')) {
+      const input = prompt(`[${preview}] → ${status} 일괄 처리${warnLine}\n\n공통 사유/메모가 있다면 입력해 주세요 (없으면 바로 확인):`, '');
+      if (input === null) return;
+      memo = input.trim();
+    } else {
+      if (!confirm(`[${preview}]\n${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)}) → [${status}] 일괄 처리할까요?${warnLine}`)) {
+        return;
+      }
     }
   }
+
+  const labelDone = isAutoAtt
+    ? '예정 회차대로 출석'
+    : (isAutoAbs ? '예정 회차대로 당일 결석' : status);
 
   runAfterQueue(() => {
     showLoad(true, `${ids.length}명 일괄 출석 저장 중...`);
@@ -2565,7 +2714,8 @@ function submitBatchAttendance() {
         showLoad(false);
         ATT_SELECTED.clear();
         applyServerState(res);
-        toast(`${ids.length}명 [${status}] 일괄 처리 완료!`);
+
+        toast(`${ids.length}명 [${labelDone}] 일괄 처리 완료!`);
         renderApp();
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
@@ -2585,6 +2735,9 @@ function renderAttendanceCard(s, showTeacherMeta) {
   const extraTag = showTeacherMeta && !isSched ? '<span class="badge badge-gray">배정외</span>' : '';
   const schedCrTag = (isSched && schedCr !== 1) ? `<span class="badge badge-purple">📌 예정 ${schedCr}회</span>` : '';
 
+  const isMismatch = hasScheduledCreditMismatch(s.id, rec);
+  const mismatchTag = isMismatch ? `<span class="badge badge-red">⚠️ 예정${schedCr}≠체크${rec.deduct}</span>` : '';
+
   const pendingMap = (STATE && STATE.pendingSchedulesByStu) || {};
   const pendingItems = normalizePendingList(pendingMap[s.id]);
   const attRoundOpts = { mode: 'att', targetDate: STATE.targetDate, credits: schedCr, rec: rec, pendingItems: pendingItems };
@@ -2593,37 +2746,63 @@ function renderAttendanceCard(s, showTeacherMeta) {
   const roundEndTag = roundInfo ? roundInfo.endTagHtml : '';
 
   const remTextColor = s.remaining <= 0 ? '#dc2626' : (s.remaining <= 1.5 ? '#b45309' : '#475569');
-
   const compactSub = showTeacherMeta
-
     ? `${esc(s.teacher || '-')}${roundInlinePart} · <span style="color:${remTextColor}; font-weight:700;">잔여 ${s.remaining}회</span>${s.carryover > 0 ? ` · <span style="color:#2563eb; font-weight:700;">이월 ${s.carryover}회</span>` : ''}`
-
     : `요일 ${esc(s.days || '-')}${roundInlinePart} · <span style="color:${remTextColor}; font-weight:700;">잔여 ${s.remaining}회</span>${s.carryover > 0 ? ` · <span style="color:#2563eb; font-weight:700;">이월 ${s.carryover}회</span>` : ''}`;
 
   let bodyHtml = '';
   if (isExp) {
-    const mainBtns = MAIN_STATUSES.map(b =>
-      `<button type="button" class="att-btn ${cur === b.val ? b.cls : ''}" onclick="markAttendance('${esc(s.id)}','${esc(b.val)}')">${b.label}</button>`
-    ).join('');
-    const subBtns = SUB_STATUSES.map(b =>
-      `<button type="button" class="att-btn sub ${cur === b.val ? b.cls : ''}" onclick="markAttendance('${esc(s.id)}','${esc(b.val)}')">${b.label}</button>`
-    ).join('');
+
+    const isNonDefaultSched = isSched && [0.5, 1.5, 2].includes(schedCr);
+    const primaryAttVal = isNonDefaultSched ? getExpectedAttStatusForCredits(schedCr) : '출석';
+    const primaryAttLabel = isNonDefaultSched ? `★ ${primaryAttVal} (-${schedCr}) [예정]` : '출석 (-1)';
+    const primaryAttSelCls = isNonDefaultSched ? 'sel-half' : 'sel-ok';
+    const primaryAttRecCls = isNonDefaultSched ? 'att-rec-att' : '';
+
+    const isCurSameDayAbs = isSameDayAbsStatus(cur);
+    const absBtnLabel = isCurSameDayAbs
+      ? `당일 결석 (-${rec.deduct}) 변경`
+      : (isNonDefaultSched ? `★ 당일 결석 (-${schedCr}·선택)` : '당일 결석 (-1·선택)');
+    const absBtnRecCls = isNonDefaultSched ? 'att-rec-abs' : '';
+
+    const mainBtns =
+      `<button type="button" class="att-btn ${primaryAttRecCls} ${cur === primaryAttVal ? primaryAttSelCls : ''}" onclick="markAttendance('${esc(s.id)}','${esc(primaryAttVal)}')">${esc(primaryAttLabel)}</button>` +
+      `<button type="button" class="att-btn ${absBtnRecCls} ${isCurSameDayAbs ? 'sel-abs' : ''}" onclick="openSameDayAbsModal('${esc(s.id)}')">${esc(absBtnLabel)}</button>` +
+      `<button type="button" class="att-btn ${cur === '보강 결석(학생사정)' ? 'sel-mk' : ''}" onclick="markAttendance('${esc(s.id)}','보강 결석(학생사정)')">보강 결석(학생) (0)</button>` +
+      `<button type="button" class="att-btn ${cur === '보강 결석(강사사정)' ? 'sel-mk' : ''}" onclick="markAttendance('${esc(s.id)}','보강 결석(강사사정)')">보강 결석(강사) (0)</button>`;
+
+    const allAttCreditBtns = [
+      { label: '1회 출석 (-1)', val: '출석', cls: 'sel-ok' },
+      { label: '2회 출석 (-2)', val: '2회 출석', cls: 'sel-half' },
+      { label: '1.5회 출석 (-1.5)', val: '1.5회 출석', cls: 'sel-half' },
+      { label: '0.5회 출석 (-0.5)', val: '0.5회 출석', cls: 'sel-half' }
+    ];
+    const subBtns = allAttCreditBtns
+      .filter(b => b.val !== primaryAttVal)
+      .map(b => `<button type="button" class="att-btn sub ${cur === b.val ? b.cls : ''}" onclick="markAttendance('${esc(s.id)}','${esc(b.val)}')">${b.label}</button>`)
+      .join('');
 
     const detailLine = showTeacherMeta
       ? `담당: <b>${esc(s.teacher || '-')}</b> · 요일: ${esc(s.days || '-')} · 최근출석: ${esc(s.lastDate || '없음')}`
+
       : `기본요일: ${esc(s.days || '-')} · 최근출석: ${esc(s.lastDate || '없음')}`;
 
+
+    const mismatchNoticeHtml = isMismatch
+      ? `<div style="margin-top:6px; font-size:12px; color:var(--danger); font-weight:700;">⚠️ 예정 ${schedCr}회 수업인데 ${rec.deduct}회로 체크되어 있습니다. 회차가 맞는지 확인해 주세요.</div>`
+      : '';
     bodyHtml = `
       <div class="att-acc-body">
         <div class="att-acc-info">
           <div class="stu-meta" style="margin-top:0;">${detailLine}</div>
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-
             ${roundBadge(s, attRoundOpts)}${remainBadge(s.remaining, s.status)}
             <button type="button" class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 이력</button>
           </div>
         </div>
         ${rec ? `<div style="margin-top:8px; font-size:12px; color:var(--primary); font-weight:600;">✅ 체크됨: ${esc(rec.status)}${rec.memo ? ' (' + esc(rec.memo) + ')' : ''} <a href="#" onclick="removeAttendance('${esc(s.id)}');return false;" style="color:var(--danger); margin-left:6px;">[취소]</a></div>` : ''}
+
+        ${mismatchNoticeHtml}
         <div class="att-grid-main">${mainBtns}</div>
         <div class="att-grid-sub">${subBtns}</div>
       </div>`;
@@ -2636,7 +2815,7 @@ function renderAttendanceCard(s, showTeacherMeta) {
         <div class="att-acc-trigger" onclick="toggleAttExpand('${esc(s.id)}')">
           <div class="att-acc-left">
 
-            <div class="att-acc-name">${esc(s.name)} ${roundEndTag} ${schedCrTag} ${statusBadge(s.status)} ${extraTag}</div>
+            <div class="att-acc-name">${esc(s.name)} ${mismatchTag} ${roundEndTag} ${schedCrTag} ${statusBadge(s.status)} ${extraTag}</div>
             <div class="att-acc-sub">${compactSub}</div>
           </div>
           <div class="att-acc-right">
@@ -2650,12 +2829,15 @@ function renderAttendanceCard(s, showTeacherMeta) {
 }
 
 function renderCheckedGroupedCards(checkedList, showTeacherMeta) {
-  const specialList = checkedList.filter(s => STATE.dayRecords[s.id] && STATE.dayRecords[s.id].status !== '출석');
-  const basicList = checkedList.filter(s => STATE.dayRecords[s.id] && STATE.dayRecords[s.id].status === '출석');
+
+  const specialList = checkedList.filter(s => STATE.dayRecords[s.id] && (STATE.dayRecords[s.id].status !== '출석' || hasScheduledCreditMismatch(s.id, STATE.dayRecords[s.id])));
+
+  const basicList = checkedList.filter(s => STATE.dayRecords[s.id] && STATE.dayRecords[s.id].status === '출석' && !hasScheduledCreditMismatch(s.id, STATE.dayRecords[s.id]));
   let html = '';
 
   if (specialList.length > 0) {
-    html += `<div class="section-title" style="margin-top:8px;"><span class="section-title-left">📌 결석 · 보강 · 특이출석 (${specialList.length}명)</span></div>`;
+
+    html += `<div class="section-title" style="margin-top:8px;"><span class="section-title-left">📌 결석 · 보강 · 특이출석 · 회차확인 (${specialList.length}명)</span></div>`;
     html += specialList.map(s => renderAttendanceCard(s, showTeacherMeta)).join('');
   }
   if (basicList.length > 0) {
@@ -2746,10 +2928,23 @@ function addExtraStudentToTeacherView() {
 function markAttendance(studentId, status, presetMemo) {
   const stu = (STATE.students || []).find(s => s.id === studentId);
   const stuName = stu ? stu.name : studentId;
+
+  const isSched = Array.isArray(STATE.scheduledIds) && STATE.scheduledIds.includes(studentId);
+  const schedCr = isSched ? getScheduledCreditsForId(studentId) : 1;
+  const newDed = DEDUCT_MAP_CLIENT[status] != null ? DEDUCT_MAP_CLIENT[status] : 0;
+
+  if (isSched && newDed > 0 && Math.abs(schedCr - newDed) > 1e-6) {
+    if (!confirm(`⚠️ 회차 확인 필요\n\n[${stuName}] 학생은 오늘 [예정 ${schedCr}회] 수업입니다.\n선택하신 [${status} (-${newDed}회)] 처리가 맞나요?`)) {
+      return;
+    }
+  }
+
   const existingMemo = (STATE.dayRecords[studentId] && STATE.dayRecords[studentId].memo) || presetMemo || '';
   let memo = existingMemo;
 
-  if (status.includes('결석') || status.includes('0.5') || status.includes('1.5') || status.includes('2회')) {
+  const isExactScheduledAtt = isSched && !isSameDayAbsStatus(status) && newDed > 0 && Math.abs(schedCr - newDed) <= 1e-6;
+
+  if (!isExactScheduledAtt && (status.includes('결석') || status.includes('0.5') || status.includes('1.5') || status.includes('2회'))) {
     const input = prompt(`[${status}] 간단한 사유/메모가 있다면 입력해 주세요 (없으면 바로 확인):`, existingMemo);
     if (input === null) return;
     memo = input.trim();
@@ -2763,6 +2958,86 @@ function markAttendance(studentId, status, presetMemo) {
     status,
     memo,
     label: `${stuName} ${status}`,
+    successToast: '저장 완료'
+  });
+}
+
+
+function openSameDayAbsModal(sid, presetMemo, overrideExpectedCredits) {
+  if (!STATE) return;
+  const stu = (STATE.students || []).find(s => s.id === sid);
+  if (!stu) return;
+  const rec = STATE.dayRecords[sid];
+  const isSched = Array.isArray(STATE.scheduledIds) && STATE.scheduledIds.includes(sid);
+  const hasOverride = Number(overrideExpectedCredits) > 0;
+  const expectedCr = hasOverride ? round1(overrideExpectedCredits) : (isSched ? getScheduledCreditsForId(sid) : 1);
+
+  MABS_EXPECTED_CR = expectedCr;
+  MABS_HAS_SCHED = isSched || hasOverride;
+
+  const initialStatus = (rec && isSameDayAbsStatus(rec.status))
+    ? rec.status
+    : getExpectedAbsStatusForCredits(expectedCr);
+
+  document.getElementById('mabs-sid').value = sid;
+  document.getElementById('mabs-title').textContent = `🔴 ${stu.name} 당일 결석 처리`;
+  document.getElementById('mabs-info').innerHTML =
+    `오늘 예정: <b>${MABS_HAS_SCHED ? expectedCr + '회' : '배정 외 (기본 1회)'}</b> · 현재 잔여: <b>${stu.remaining}회</b><br>` +
+    `차감할 회차를 선택한 뒤 저장해 주세요.`;
+
+  document.getElementById('mabs-opts').innerHTML = SAME_DAY_ABS_OPTIONS.map(opt => {
+    const isExpOpt = MABS_HAS_SCHED && Math.abs(opt.deduct - expectedCr) <= 1e-6;
+    const subTxt = isExpOpt ? '★ 오늘 예정 회차' : `${opt.deduct}회 차감`;
+    return `
+      <button type="button" class="abs-opt-btn" data-val="${esc(opt.val)}" onclick="selectSameDayAbsOption('${esc(opt.val)}')">
+        -${opt.deduct}회 차감
+        <span class="opt-sub">${subTxt}</span>
+      </button>`;
+  }).join('');
+
+  const existingMemo = (rec && rec.memo) || presetMemo || '';
+  document.getElementById('mabs-memo').value = existingMemo;
+  selectSameDayAbsOption(initialStatus);
+  document.getElementById('modal-same-day-abs').classList.add('open');
+}
+
+function selectSameDayAbsOption(statusVal) {
+  const val = (statusVal in DEDUCT_MAP_CLIENT) ? statusVal : '당일 결석';
+  const ded = DEDUCT_MAP_CLIENT[val] || 1;
+  document.getElementById('mabs-status').value = val;
+
+  document.querySelectorAll('#mabs-opts .abs-opt-btn').forEach(btn => {
+    btn.classList.toggle('selected', btn.getAttribute('data-val') === val);
+  });
+
+  const warnEl = document.getElementById('mabs-warn');
+  if (MABS_HAS_SCHED && Math.abs(MABS_EXPECTED_CR - ded) > 1e-6) {
+    warnEl.textContent = `⚠️ 오늘 예정은 ${MABS_EXPECTED_CR}회 수업이지만 ${ded}회 차감으로 선택되어 있습니다. 맞는지 확인 후 저장해 주세요.`;
+    warnEl.style.display = 'block';
+  } else {
+    warnEl.style.display = 'none';
+  }
+
+  document.getElementById('mabs-submit-btn').textContent = `당일 결석 (-${ded}회) 저장하기`;
+}
+
+function submitSameDayAbsModal() {
+  const sid = document.getElementById('mabs-sid').value;
+  const statusVal = document.getElementById('mabs-status').value || '당일 결석';
+  const memo = (document.getElementById('mabs-memo').value || '').trim();
+  if (!sid) return;
+
+  const stu = (STATE.students || []).find(s => s.id === sid);
+  const stuName = stu ? stu.name : sid;
+  closeModal('modal-same-day-abs');
+  ATT_SELECTED.delete(sid);
+  enqueueOptimisticOp({
+    type: 'markAtt',
+    date: STATE.targetDate,
+    studentId: sid,
+    status: statusVal,
+    memo,
+    label: `${stuName} ${statusVal}`,
     successToast: '저장 완료'
   });
 }
@@ -3289,9 +3564,12 @@ function renderCalendarSyncReport() {
       const rec = STATE.dayRecords[a.studentId];
       let actionHtml = rec
         ? `<span class="badge badge-green">✅ ${esc(rec.status)}</span>`
-        : (a.suggestedStatus
-            ? `<button class="btn ${a.absCode === '결' ? 'btn-danger' : 'btn-primary'} btn-sm" style="width:auto; white-space:nowrap;" onclick="markAttendance('${esc(a.studentId)}','${esc(a.suggestedStatus)}','${esc(a.title)}')">${esc(a.suggestedStatus)} 체크</button>`
-            : `<span class="badge badge-orange">구분 미기재</span>`);
+
+        : (a.absCode === '결'
+            ? `<button class="btn btn-danger btn-sm" style="width:auto; white-space:nowrap;" onclick="openSameDayAbsModal('${esc(a.studentId)}','${esc(a.title)}',${Number(a.credits) > 0 ? Number(a.credits) : 1})">당일 결석 체크</button>`
+            : (a.suggestedStatus
+                ? `<button class="btn btn-primary btn-sm" style="width:auto; white-space:nowrap;" onclick="markAttendance('${esc(a.studentId)}','${esc(a.suggestedStatus)}','${esc(a.title)}')">${esc(a.suggestedStatus)} 체크</button>`
+                : `<span class="badge badge-orange">구분 미기재</span>`));
       return `
         <div class="cal-abs-item">
           <div>
@@ -4106,7 +4384,8 @@ function renderSettlementResult(res) {
 
     const logLines = s.logs.map((l, lIdx) => {
       const isZero = l.deduct <= 0;
-      const color = isZero ? '#9ca3af' : (l.status === '당일 결석' ? '#dc2626' : '#374151');
+
+      const color = isZero ? '#9ca3af' : (isSameDayAbsStatus(l.status) ? '#dc2626' : '#374151');
       const dedTxt = isZero ? '0회(제외)' : `${l.deduct}회`;
 
       if (isEditing && !isZero) {
@@ -4180,7 +4459,8 @@ function copySettlementText() {
       if (s.credits <= 0) return;
       const dates = s.logs
         .filter(l => l.deduct > 0)
-        .map(l => `${l.date.slice(5)}${l.deduct !== 1 ? '(' + l.deduct + ')' : ''}${l.status === '당일 결석' ? '(당결)' : ''}`)
+
+        .map(l => `${l.date.slice(5)}${l.deduct !== 1 ? '(' + l.deduct + ')' : ''}${isSameDayAbsStatus(l.status) ? '(당결)' : ''}`)
         .join(', ');
       lines.push(`• ${s.name}: ${s.credits}회 [${dates}] → ${fmtWon(s.totalAmount)}`);
     });
