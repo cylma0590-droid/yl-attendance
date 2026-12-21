@@ -83,6 +83,22 @@
     font-size: 12px; line-height: 1.4;
   }
 
+
+  /* 강사 배정 외 학생 추가 체크 운영자 알림 카드 (모든 탭 상단 고정) */
+  .unsched-alert-card {
+    background: #eff6ff; border: 1px solid #93c5fd; border-left: 4px solid var(--primary);
+    border-radius: 12px; padding: 11px 12px; margin-bottom: 12px;
+  }
+  .unsched-alert-list {
+    margin-top: 7px; max-height: 220px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .unsched-alert-row {
+    background: #fff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 7px 9px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 12px; line-height: 1.4;
+  }
+
   /* B안 순수 아코디언 출석 카드 */
   .card.att-acc-card { padding: 10px 12px; margin-bottom: 8px; }
   .att-acc-head { display: flex; align-items: center; gap: 9px; }
@@ -482,6 +498,8 @@
       <button id="tab-settle" class="nav-tab" onclick="switchAdminTab('settle')">💰 정산</button>
       <button id="tab-staff" class="nav-tab" onclick="switchAdminTab('staff')">⚙️ 설정</button>
     </div>
+
+    <div id="a-unscheduled-alerts"></div>
 
     <!-- 탭 1: 미납 현황 -->
     <div id="admin-alerts">
@@ -906,18 +924,6 @@ let DATA_VERSION = 0;
 let FETCH_SEQ = 0;
 
 const DAYS_KOR = ['일', '월', '화', '수', '목', '금', '토'];
-const MAIN_STATUSES = [
-  { label: '출석 (-1)', val: '출석', cls: 'sel-ok' },
-  { label: '당일 결석 (-1)', val: '당일 결석', cls: 'sel-abs' },
-  { label: '보강 결석(학생) (0)', val: '보강 결석(학생사정)', cls: 'sel-mk' },
-  { label: '보강 결석(강사) (0)', val: '보강 결석(강사사정)', cls: 'sel-mk' }
-];
-const SUB_STATUSES = [
-  { label: '2회 출석 (-2)', val: '2회 출석', cls: 'sel-half' },
-  { label: '1.5회 출석 (-1.5)', val: '1.5회 출석', cls: 'sel-half' },
-  { label: '0.5회 출석 (-0.5)', val: '0.5회 출석', cls: 'sel-half' }
-];
-const ALL_ATT_STATUSES = [...MAIN_STATUSES, ...SUB_STATUSES];
 
 const DEDUCT_MAP_CLIENT = {
   '출석': 1,
@@ -1621,6 +1627,10 @@ function mergePartialIntoState(targetState, res) {
     if (Array.isArray(res.missedAttendanceAlerts)) {
       targetState.missedAttendanceAlerts = res.missedAttendanceAlerts;
     }
+
+    if (Array.isArray(res.unscheduledAlerts)) {
+      targetState.unscheduledAlerts = res.unscheduledAlerts;
+    }
     if (dt && targetState.targetDate === dt) {
       targetState.scheduledIds = Array.isArray(res.scheduledIds) ? res.scheduledIds.slice() : [];
       targetState.scheduledCreditsById = Object.assign({}, res.scheduledCreditsById || {});
@@ -1661,6 +1671,10 @@ function mergePartialIntoState(targetState, res) {
     if (Array.isArray(res.missedAttendanceAlerts)) {
       targetState.missedAttendanceAlerts = res.missedAttendanceAlerts;
     }
+
+    if (Array.isArray(res.unscheduledAlerts)) {
+      targetState.unscheduledAlerts = res.unscheduledAlerts;
+    }
   } else if (res.kind === 'removeSchedule') {
     if (res.date && DAY_CACHE[res.date]) {
       DAY_CACHE[res.date].scheduledIds = (DAY_CACHE[res.date].scheduledIds || []).filter(id => id !== res.studentId);
@@ -1686,6 +1700,12 @@ function mergePartialIntoState(targetState, res) {
   } else if (res.kind === 'staff') {
     if (Array.isArray(res.teachers)) targetState.teachers = res.teachers.slice();
     if (Array.isArray(res.staffList)) targetState.staffList = res.staffList.slice();
+
+  } else if (res.kind === 'unscheduledAlerts') {
+    if (Array.isArray(res.unscheduledAlerts)) {
+      targetState.unscheduledAlerts = res.unscheduledAlerts;
+    }
+
   }
 }
 
@@ -1814,6 +1834,12 @@ function replayOptimisticState() {
     if ((op.type === 'markAtt' || op.type === 'removeSched') && Array.isArray(next.missedAttendanceAlerts)) {
       next.missedAttendanceAlerts = next.missedAttendanceAlerts.filter(
         m => !(m.date === op.date && m.studentId === op.studentId)
+      );
+    }
+
+    if (op.type === 'cancelAtt' && Array.isArray(next.unscheduledAlerts)) {
+      next.unscheduledAlerts = next.unscheduledAlerts.filter(
+        u => !(u.date === op.date && u.studentId === op.studentId)
       );
     }
     if (op.date && next.targetDate !== op.date) return;
@@ -2436,11 +2462,79 @@ function renderApp() {
     document.getElementById('a-att-date').value = ADMIN_ATT_DATE || STATE.targetDate;
     syncAdminTeacherFilters();
     updateAdminAttTabBadge();
+
+    renderAdminUnscheduledAlerts();
     showAdminTabPanel(ADMIN_TAB);
   } else {
     document.getElementById('t-date').value = STATE.targetDate;
     renderTeacherPanel();
   }
+}
+
+
+/* ================= 강사 배정 외 학생 추가 체크 알림 (운영자 모든 탭 상단 · 확인 전 영구 유지) ================= */
+
+function renderAdminUnscheduledAlerts() {
+  const wrap = document.getElementById('a-unscheduled-alerts');
+  if (!wrap) return;
+  if (!STATE || !STATE.user || STATE.user.role !== 'admin') { wrap.innerHTML = ''; return; }
+  const list = Array.isArray(STATE.unscheduledAlerts) ? STATE.unscheduledAlerts : [];
+  if (!list.length) { wrap.innerHTML = ''; return; }
+
+  const rowsHtml = list.map((item, idx) => {
+    const dayTxt = `${item.date.slice(5)}(${getWeekdayKor(item.date)})`;
+    const tTag = item.teacher ? `<span class="badge badge-gray">${esc(item.teacher)}</span>` : '';
+    const stBadge = attStatusPill({ status: item.status, deduct: item.deduct });
+    const memoLine = item.memo ? `<div class="stu-meta" style="margin-top:2px; color:#475569;">메모: ${esc(item.memo)}</div>` : '';
+    return `
+      <div class="unsched-alert-row">
+        <div style="min-width:0;">
+          <div><b>${esc(dayTxt)}</b> · <b>${esc(item.studentName)}</b> ${tTag} ${stBadge}</div>
+          ${memoLine}
+        </div>
+        <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+          <button type="button" class="btn btn-outline btn-sm" style="padding:4px 7px; font-size:11px; white-space:nowrap;" onclick="jumpToAttendanceTarget('${esc(item.date)}', '${esc(item.studentId)}')">출석 이동</button>
+          <button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:4px 8px; font-size:11px; white-space:nowrap;" onclick="confirmDismissUnscheduledAlert(${idx})">확인</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  wrap.innerHTML = `
+    <div class="unsched-alert-card">
+      <div style="font-weight:800; font-size:13px; color:#1d4ed8;">➕ 강사 배정 외 학생 추가 체크 (${list.length}건)</div>
+      <div class="stu-meta" style="margin-top:2px; color:#1e40af;">강사님이 배정 목록에 없는 학생을 추가해 체크했습니다. 출석부 반영 후 <b>[확인]</b>을 눌러 정리해 주세요.</div>
+      <div class="unsched-alert-list">${rowsHtml}</div>
+    </div>`;
+}
+
+function confirmDismissUnscheduledAlert(idx) {
+  const list = (STATE && Array.isArray(STATE.unscheduledAlerts)) ? STATE.unscheduledAlerts : [];
+  const item = list[idx];
+  if (!item) return;
+
+  const dayTxt = `${item.date} (${getWeekdayKor(item.date)})`;
+  const confirmMsg =
+    `[${dayTxt} · ${item.studentName} (${item.teacher || '-'} 강사)]\n` +
+    `체크 내용: ${item.status}${item.memo ? ' (' + item.memo + ')' : ''}\n\n` +
+    `출석부에 체크해서 이 알림을 삭제하는 것이 맞나요?\n` +
+    `(확인을 누르면 알림 목록에서 삭제됩니다)`;
+  if (!confirm(confirmMsg)) return;
+
+  runAfterQueue(() => {
+    showLoad(true, `[${item.studentName}] 배정 외 알림 확인 처리 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${item.studentName}] 알림 확인 완료`);
+        renderApp();
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert(err.message);
+      })
+      .dismissUnscheduledAlert(AUTH, item.recordId, item.date, item.studentId);
+  });
 }
 
 /* ================= 이전 날짜 출석 미체크 알림 (최근 30일 · 강사/운영자 공용) ================= */
