@@ -4246,10 +4246,14 @@ function recalcSettlementTotals() {
   if (!r || !Array.isArray(r.students)) return;
 
   let gross = 0;
+
   if (r.mode === 'tuition') {
+    let totalPay = 0;
+    let activeStu = 0;
     r.students.forEach(s => {
       let sBase = 0;
       let sAmt = 0;
+      let sPayCnt = 0;
       (s.logs || []).forEach(l => {
         const base = Math.max(0, Math.round(Number(l.baseAmount) || 0));
         const rate = Number(l.rate || r.settleRate || 60);
@@ -4257,11 +4261,17 @@ function recalcSettlementTotals() {
         l.amount = Math.round(base * (rate / 100));
         sBase += base;
         sAmt += l.amount;
+        if (base > 0) sPayCnt += 1;
       });
+      s.payCount = sPayCnt;
       s.totalBaseAmount = sBase;
       s.totalAmount = sAmt;
+      if (sPayCnt > 0) activeStu += 1;
+      totalPay += sPayCnt;
       gross += sAmt;
     });
+    r.totalPayments = totalPay;
+    r.studentCount = activeStu;
   } else {
     r.students.forEach(s => {
       let sAmt = 0;
@@ -4395,28 +4405,41 @@ function renderSettlementResult(res) {
     }
 
     html += res.students.map((s, sIdx) => {
+
       const logLines = s.logs.map((l, lIdx) => {
         const feeDiff = l.monthlyFee > 0 && l.paidAmount !== l.monthlyFee;
         const presetBtns = [];
-        if (l.monthlyFee > 0 && l.baseAmount !== l.monthlyFee) {
-          presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="setTuitionLogBasePreset(${sIdx}, ${lIdx}, ${l.monthlyFee}, '정상 수강료')">정상가</button>`);
-        }
         if (l.paidAmount > 0 && l.baseAmount !== l.paidAmount) {
           presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="setTuitionLogBasePreset(${sIdx}, ${lIdx}, ${l.paidAmount}, '실제 입금액')">실입금</button>`);
         }
+        if (l.monthlyFee > 0 && l.baseAmount !== l.monthlyFee) {
+          presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="setTuitionLogBasePreset(${sIdx}, ${lIdx}, ${l.monthlyFee}, '정상 수강료')">정상가</button>`);
+        }
+        if (l.baseAmount > 0) {
+          presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="setTuitionLogBasePreset(${sIdx}, ${lIdx}, 0, '0원 제외')">0원</button>`);
+        }
+        const prepayTag = (l.prepayTotal > 1)
+          ? `<span class="badge badge-blue" style="font-size:10px; padding:1px 6px;">${l.prepayTotal}개월 선납 ${l.prepayIndex}/${l.prepayTotal}</span>`
+          : '';
+        const statusWarnTag = l.refundHold
+          ? `<span class="badge badge-red" style="font-size:10px; padding:1px 6px;">⚠️ 환불·취소 감지 (0원 보류)</span>`
+          : (l.withdrawnWarn ? `<span class="badge badge-orange" style="font-size:10px; padding:1px 6px;">⚠️ 퇴원생 확인</span>` : '');
         const diffHint = feeDiff
           ? `<span class="badge badge-yellow" style="font-size:10px; padding:1px 6px;">실입금 ${fmtWon(l.paidAmount)} / 정상가 ${fmtWon(l.monthlyFee)}</span>`
           : '';
+        const dateLabel = (l.isDeferred && l.origDate)
+          ? `${esc(l.origDate.slice(5))} 결제`
+          : esc(l.date.slice(5));
         return `
           <div class="pay-edit-row">
             <div style="min-width:0; flex:1;">
-              <div><b>${esc(l.date.slice(5))}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${diffHint}</div>
+              <div><b>${dateLabel}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${prepayTag} ${statusWarnTag} ${diffHint}</div>
             </div>
             <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
               <span style="color:var(--muted); font-size:11px;">기준</span>
               <input type="number" step="1000" class="pay-input" value="${l.baseAmount}" onchange="updateTuitionLogBase(${sIdx}, ${lIdx}, this.value)">
               ${presetBtns.join('')}
-              <b style="color:#15803d; min-width:74px; text-align:right;">→ ${fmtWon(l.amount)}</b>
+              <b style="color:${l.amount > 0 ? '#15803d' : '#94a3b8'}; min-width:74px; text-align:right;">→ ${fmtWon(l.amount)}</b>
             </div>
           </div>`;
       }).join('');
@@ -4538,9 +4561,15 @@ function copySettlementText() {
       `총 수납: ${r.totalPayments}회 (${r.studentCount}명 · 비율 ${rateTxt})`,
       '------------------------'
     ];
+
     r.students.forEach(s => {
-      const dates = s.logs.map(l => l.date.slice(5)).join(', ');
-      lines.push(`• ${s.name}: ${s.payCount}회 [${dates}] → ${fmtWon(s.totalAmount)}`);
+      const activeLogs = (s.logs || []).filter(l => l.baseAmount > 0 || l.amount > 0);
+      if (!activeLogs.length) return;
+      const dates = activeLogs.map(l => {
+        const dt = (l.origDate || l.date).slice(5);
+        return l.prepayTotal > 1 ? `${dt}(선납${l.prepayIndex}/${l.prepayTotal})` : dt;
+      }).join(', ');
+      lines.push(`• ${s.name}: ${activeLogs.length}회 [${dates}] → ${fmtWon(s.totalAmount)}`);
     });
   } else {
     lines = [
