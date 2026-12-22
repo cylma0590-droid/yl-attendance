@@ -4836,12 +4836,39 @@ function openHistory(sid) {
         const s = res.student;
         const isAdmin = STATE && STATE.user && STATE.user.role === 'admin';
         document.getElementById('mh-title').textContent = `📋 ${s.name}`;
+
+        const pendingItems = normalizePendingList(
+          res.pendingSchedules || (STATE && STATE.pendingSchedulesByStu && STATE.pendingSchedulesByStu[s.id]) || []
+        );
+        let pendingHtml = '';
+        if (pendingItems.length > 0) {
+          const totalPendingCr = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
+          const pendingLines = pendingItems.map(it => {
+            const crTxt = it.credits !== 1 ? ` (${it.credits}회)` : '';
+            const rBadge = roundBadge(s, {
+              mode: 'schedule',
+              targetDate: it.date,
+              credits: it.credits,
+              pendingItems: pendingItems
+            });
+            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 0;">
+              <span>• <b>${esc(fmtMD(it.date))}</b>${crTxt}</span>
+              <span>${rBadge}</span>
+            </div>`;
+          }).join('');
+          pendingHtml = `
+            <div class="hint-box" style="margin-bottom:12px;">
+              <div style="font-weight:700; margin-bottom:4px;">📅 미체크 예정 배정 (${pendingItems.length}건 · 총 ${totalPendingCr}회)</div>
+              ${pendingLines}
+            </div>`;
+        }
         let html = `
           <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <span class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${s.monthlyFee > 0 ? ' · 월 ' + fmtWon(s.monthlyFee) : ''}${s.expiryDate ? ` · 기한 ~${s.expiryDate.slice(5)}${extReasonText(s)}` : ''}</span>
-
             <div class="badge-stack" style="flex-shrink:0;">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
+
           </div>
+          ${pendingHtml}
           <div style="font-weight:700; margin:10px 0 6px;">📅 날짜별 출석 기록 (${res.attendance.length}건)</div>`;
 
         html += !res.attendance.length
