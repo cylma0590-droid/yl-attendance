@@ -3721,44 +3721,77 @@ function renderScheduleList() {
   document.getElementById('sched-done-cnt').textContent = doneAll.length;
   document.getElementById('btn-clear-all-sched').style.display = doneAll.length > 0 ? 'inline-flex' : 'none';
 
+
   const doneWrap = document.getElementById('a-sched-done-list');
   if (!doneAll.length) {
     doneWrap.innerHTML = `<div class="empty">${STATE.targetDate} (${getWeekdayKor(STATE.targetDate)}) 배정된 학생이 없습니다.</div>`;
   } else if (!doneFiltered.length) {
     doneWrap.innerHTML = '<div class="empty">검색 조건에 맞는 배정 학생이 없습니다.</div>';
   } else {
-    doneWrap.innerHTML = doneFiltered.map(s => {
-      const rec = STATE.dayRecords[s.id];
-      const recTag = rec ? `<span class="badge badge-blue">${esc(rec.status)}</span>` : '';
-      const cr = getScheduledCreditsForId(s.id);
-      const pendingItems = normalizePendingList(pendingMap[s.id]);
-      const prepaidInfo = evalPrepaidLastClassClient(s, STATE.targetDate, cr, pendingItems, Boolean(rec), STATE.today);
-      const prepaidTag = prepaidInfo ? `<span class="badge badge-green">💚 선납·${prepaidInfo.cycleReq}회차끝</span>` : '';
-      const prepaidMeta = prepaidInfo ? ` · <b style="color:#047857;">선납 잔여 +${prepaidInfo.prepaidRemaining}회</b>` : '';
+    const groupMap = new Map();
+    doneFiltered.forEach(s => {
+      const tName = String(s.teacher || '').trim() || '미지정';
+      if (!groupMap.has(tName)) groupMap.set(tName, []);
+      groupMap.get(tName).push(s);
+    });
 
-      const schedRoundOpts = { mode: 'schedule', targetDate: STATE.targetDate, credits: cr, rec: rec, pendingItems: pendingItems };
-      const schedRoundInfo = getStudentRoundInfo(s, schedRoundOpts);
-      const schedEndTag = (!prepaidInfo && schedRoundInfo) ? schedRoundInfo.endTagHtml : '';
+    const sortedTeachers = Array.from(groupMap.keys()).sort((a, b) => {
+      if (a === '미지정') return 1;
+      if (b === '미지정') return -1;
+      return a.localeCompare(b, 'ko');
+    });
 
-      const crOptions = [0.5, 1, 1.5, 2, 2.5, 3];
-      if (!crOptions.includes(cr)) crOptions.push(cr);
-      crOptions.sort((a, b) => a - b);
+    doneWrap.innerHTML = sortedTeachers.map((tName, gIdx) => {
+      const stuList = groupMap.get(tName).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+      const groupCredits = stuList.reduce((sum, s) => round1(sum + getScheduledCreditsForId(s.id)), 0);
+      const countTxt = Math.abs(groupCredits - stuList.length) > 1e-6
+        ? `${stuList.length}명 · 총 ${groupCredits}회`
+        : `${stuList.length}명`;
+      const teacherTitle = (tName === '미지정' || tName.includes('원장')) ? tName : `${tName} 강사`;
+      const headStyle = gIdx === 0
+        ? 'border-radius:11px 11px 0 0;'
+        : 'border-top:2px solid #cbd5e1;';
+
+      const itemsHtml = stuList.map(s => {
+        const rec = STATE.dayRecords[s.id];
+        const recTag = rec ? `<span class="badge badge-blue">${esc(rec.status)}</span>` : '';
+        const cr = getScheduledCreditsForId(s.id);
+        const pendingItems = normalizePendingList(pendingMap[s.id]);
+        const prepaidInfo = evalPrepaidLastClassClient(s, STATE.targetDate, cr, pendingItems, Boolean(rec), STATE.today);
+        const prepaidTag = prepaidInfo ? `<span class="badge badge-green">💚 선납·${prepaidInfo.cycleReq}회차끝</span>` : '';
+        const prepaidMeta = prepaidInfo ? ` · <b style="color:#047857;">선납 잔여 +${prepaidInfo.prepaidRemaining}회</b>` : '';
+
+        const schedRoundOpts = { mode: 'schedule', targetDate: STATE.targetDate, credits: cr, rec: rec, pendingItems: pendingItems };
+        const schedRoundInfo = getStudentRoundInfo(s, schedRoundOpts);
+        const schedEndTag = (!prepaidInfo && schedRoundInfo) ? schedRoundInfo.endTagHtml : '';
+
+        const crOptions = [0.5, 1, 1.5, 2, 2.5, 3];
+        if (!crOptions.includes(cr)) crOptions.push(cr);
+        crOptions.sort((a, b) => a - b);
+
+        return `
+          <div class="sched-done-item">
+            <div style="min-width:0;">
+              <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
+              <div class="stu-meta">${esc(s.teacher || '미지정')} · 요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              <select class="sched-cr-sel ${cr !== 1 ? 'non-default' : ''}" title="예정 회차" onchange="changeScheduledCredits('${esc(s.id)}', this.value)">
+                ${crOptions.map(v => `<option value="${v}" ${v === cr ? 'selected' : ''}>${v}회</option>`).join('')}
+              </select>
+              <div class="badge-stack">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
+              <button class="btn-x" title="배정 취소" onclick="removeScheduledOne('${esc(s.id)}')">✕</button>
+            </div>
+          </div>`;
+      }).join('');
 
       return `
-        <div class="sched-done-item">
-          <div style="min-width:0;">
-
-            <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
-            <div class="stu-meta">${esc(s.teacher)} · 요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 12px; background:#f1f5f9; border-bottom:1px solid var(--border); ${headStyle}">
+            <span style="font-weight:800; font-size:13px; color:#0f172a;">👤 ${esc(teacherTitle)}</span>
+            <span class="badge badge-blue">${esc(countTxt)}</span>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-            <select class="sched-cr-sel ${cr !== 1 ? 'non-default' : ''}" title="예정 회차" onchange="changeScheduledCredits('${esc(s.id)}', this.value)">
-              ${crOptions.map(v => `<option value="${v}" ${v === cr ? 'selected' : ''}>${v}회</option>`).join('')}
-            </select>
-
-            <div class="badge-stack">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
-            <button class="btn-x" title="배정 취소" onclick="removeScheduledOne('${esc(s.id)}')">✕</button>
-          </div>
+          <div>${itemsHtml}</div>
         </div>`;
     }).join('');
   }
