@@ -572,11 +572,17 @@
 
     <!-- 탭 4: 전체 학생 & 출석부 -->
     <div id="admin-students" style="display:none;">
+
+      <div id="a-stu-summary"></div>
       <div style="display:flex; gap:6px; margin-bottom:10px;">
         <input id="stu-search" placeholder="학생 이름 / 강사 / 과정 검색..." oninput="renderStudentList()" style="flex:1; padding:8px 10px; font-size:13px;">
-        <select id="stu-status-filter" onchange="renderStudentList()" style="width:108px; padding:8px 6px; font-size:13px;">
-          <option value="활성">재원·예정</option>
-          <option value="재원">재원생만</option>
+
+        <select id="stu-status-filter" onchange="renderStudentList()" style="width:116px; padding:8px 6px; font-size:13px;">
+
+          <option value="활성">재원·휴원·예정</option>
+
+          <option value="재원">재원·휴원</option>
+          <option value="휴원">휴원</option>
           <option value="퇴원예정">퇴원예정</option>
           <option value="퇴원">퇴원생</option>
           <option value="전체">전체</option>
@@ -2320,6 +2326,10 @@ function runNotionSync() {
         const s = res.students || {};
         const c = res.charges || {};
         const u = res.unpaid || {};
+
+        const ms = res.monthlyStats || null;
+        const msLineHtml = (ms && ms.monthTitle && ms.count != null) ? `<br>• 월별 통계 학생수: ${esc(ms.monthTitle)} → ${ms.count}명` : '';
+        const msLineAlert = (ms && ms.monthTitle && ms.count != null) ? `\n• 월별 통계 학생수: ${ms.monthTitle} → ${ms.count}명` : '';
         const timeTxt = (res.syncedAt || '').slice(11, 16);
         const staffTxt = s.addedStaffCount > 0 ? ` / 신규강사 +${s.addedStaffCount}명` : '';
 
@@ -2328,7 +2338,8 @@ function runNotionSync() {
           `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명${staffTxt} (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})<br>` +
           `• 캘린더 자동생성: ${s.calCreatedCount || 0}건<br>` +
           `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건<br>` +
-          `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건`;
+
+          `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건${msLineHtml}`;
 
         renderApp();
         toast('노션 전체 동기화 완료!');
@@ -2338,7 +2349,8 @@ function runNotionSync() {
           `  (재원 ${s.cntActive || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})\n` +
           `• 캘린더 자동생성: ${s.calCreatedCount || 0}건\n` +
           `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건\n` +
-          `• 노션 미납 현황 DB: ${u.count || 0}건`
+
+          `• 노션 미납 현황 DB: ${u.count || 0}건${msLineAlert}`
         );
       })
       .withFailureHandler(err => {
@@ -3609,14 +3621,33 @@ function renderCalendarSyncReport() {
   }
 
   if (dmList.length > 0) {
-    html += `<div style="margin-top:10px; font-size:12px; font-weight:800; color:#7e22ce;">📅 노션 기본수업요일과 다름 (${dmList.length}건)</div>`;
-    html += dmList.map(d => `
-      <div class="cal-warn-item" style="background:#faf5ff; border-color:#d8b4fe;">
-        <b>[${esc(d.teacher)}] ${esc(d.time)} · ${esc(d.studentName)}</b>
-        <span class="badge badge-purple">캘린더 ${esc(d.actualDay)}요일</span>
-        <span class="badge badge-gray">노션 ${esc(d.notionDays)}</span>
-        <div style="color:#6b21a8; margin-top:2px;">↳ 정상 배정되었습니다. 고정 요일이 바뀐 경우 노션 원생관리DB의 기본수업요일을 수정해 주세요.</div>
-      </div>`).join('');
+
+    html += `<div style="margin-top:10px; font-size:12px; font-weight:800; color:#7e22ce;">📅 매주 반복 요일 변경 감지 (${dmList.length}건 · 2~4주 반복 확인됨)</div>`;
+
+    html += dmList.map(d => {
+      const sug = d.suggestedDays || d.actualDay;
+      const actionBtn = d.applied
+        ? `<span class="badge badge-green">✅ 노션 반영 완료 (${esc(sug)})</span>`
+        : `<button type="button" class="btn btn-primary btn-sm" style="width:auto; white-space:nowrap; background:#7e22ce;" onclick="applyCalendarDaysToNotion('${esc(d.studentId)}','${esc(sug)}')">🔄 노션 요일 반영 (${esc(sug)})</button>`;
+      return `
+
+        <div class="cal-warn-item" style="background:#faf5ff; border-color:#d8b4fe;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div>
+
+              <b>[${esc(d.teacher)}] ${esc(d.time)} · ${esc(d.studentName)}</b>
+
+              <span class="badge badge-gray">노션 ${esc(d.notionDays)}</span>
+
+              <span class="badge badge-purple">→ 반복 ${esc(sug)}</span>
+            </div>
+            <div style="flex-shrink:0;">${actionBtn}</div>
+          </div>
+
+          <div style="color:#6b21a8; margin-top:3px;">↳ 2~4주 뒤 캘린더에서도 매주 반복 확인되었습니다. 버튼을 누르면 노션·출석부 기본수업요일이 바로 갱신됩니다.</div>
+
+        </div>`;
+    }).join('');
   }
 
   if (prepaidList.length > 0) {
@@ -3680,6 +3711,44 @@ function renderCalendarSyncReport() {
     html += `<div style="margin-top:6px; font-size:12px; color:var(--ok); font-weight:600;">✅ 경고 없이 모든 수업이 정상 매칭되었습니다.</div>`;
   }
   wrap.innerHTML = html + `</div>`;
+}
+
+
+function applyCalendarDaysToNotion(sid, suggestedDays) {
+  const stu = (STATE && STATE.students || []).find(s => s.id === sid);
+  const stuName = stu ? stu.name : sid;
+  const curDays = (stu && stu.days) || '미지정';
+  const input = prompt(
+    `[${stuName}] 기본수업요일을 노션과 출석부에 반영합니다.\n현재 노션: ${curDays}\n\n반영할 요일을 확인해 주세요 (쉼표 구분, 예: 월,목):`,
+    suggestedDays || ''
+  );
+  if (input === null) return;
+  const cleaned = input.trim();
+  if (!cleaned) return toast('반영할 요일을 입력해 주세요.');
+
+  runAfterQueue(() => {
+    showLoad(true, `[${stuName}] 노션 기본수업요일 반영 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res.payload);
+        if (CAL_SYNC_RESULT && Array.isArray(CAL_SYNC_RESULT.dayMismatchAlerts)) {
+          CAL_SYNC_RESULT.dayMismatchAlerts.forEach(item => {
+            if (item.studentId === sid) {
+              item.applied = true;
+              item.suggestedDays = res.days || cleaned;
+            }
+          });
+        }
+        toast(res.message || `[${stuName}] 기본수업요일 반영 완료!`);
+        renderApp();
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert('기본수업요일 반영 오류:\n' + (err.message || err));
+      })
+      .updateStudentDaysToNotion(AUTH, sid, cleaned, STATE.targetDate);
+  });
 }
 
 function changeScheduledCredits(sid, val) {
@@ -3991,20 +4060,57 @@ function renderStudentList() {
   const q = (document.getElementById('stu-search').value || '').trim().toLowerCase();
   const stFilter = document.getElementById('stu-status-filter').value;
 
+
+
+  const allStudents = STATE.students || [];
+  const activeCount = allStudents.filter(s => s.status === '재원' || s.status === '휴원').length;
+  const leaveCount = allStudents.filter(s => s.status === '휴원' || (s.status === '재원' && String(s.name || '').includes('휴원'))).length;
+  const pendingCount = allStudents.filter(s => s.status === '퇴원예정').length;
   const carryByToId = {};
   getCarryoverMatches().forEach(m => {
     if (!carryByToId[m.to.id]) carryByToId[m.to.id] = [];
     carryByToId[m.to.id].push(m.from);
   });
 
-  const list = STATE.students.filter(s => {
-    if (stFilter === '활성' && s.status !== '재원' && s.status !== '퇴원예정') return false;
-    if (stFilter === '재원' && s.status !== '재원') return false;
-    if (stFilter === '퇴원예정' && s.status !== '퇴원예정') return false;
-    if (stFilter === '퇴원' && s.status !== '퇴원') return false;
-    if (q && !`${s.name} ${s.teacher} ${s.course || ''}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
+
+  const list = allStudents
+    .filter(s => {
+
+      if (stFilter === '활성' && s.status !== '재원' && s.status !== '휴원' && s.status !== '퇴원예정') return false;
+
+      if (stFilter === '재원' && s.status !== '재원' && s.status !== '휴원') return false;
+      if (stFilter === '휴원' && s.status !== '휴원' && !String(s.name || '').includes('휴원')) return false;
+
+      if (stFilter === '퇴원예정' && s.status !== '퇴원예정') return false;
+
+      if (stFilter === '퇴원' && s.status !== '퇴원') return false;
+
+      if (q && !`${s.name} ${s.teacher} ${s.course || ''}`.toLowerCase().includes(q)) return false;
+
+      return true;
+
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+
+  const sumWrap = document.getElementById('a-stu-summary');
+  if (sumWrap) {
+    const subParts = ['수강건수 기준'];
+    if (leaveCount > 0) subParts.push(`휴원 ${leaveCount}명 포함`);
+    else subParts.push('휴원 포함');
+    sumWrap.innerHTML = `
+      <div class="card" style="padding:10px 12px; margin-bottom:10px; background:#f8fafc;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div>
+            <span style="font-weight:800; font-size:14px; color:var(--text);">👥 현재 재원생 <span style="color:var(--primary);">${activeCount}명</span></span>
+            <span class="stu-meta" style="margin-left:6px;">(${subParts.join(' · ')})</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+            ${pendingCount > 0 ? `<span class="badge badge-orange">퇴원예정 ${pendingCount}명</span>` : ''}
+            <span class="badge badge-gray">표시 ${list.length}명 · 이름순</span>
+          </div>
+        </div>
+      </div>`;
+  }
 
   const wrap = document.getElementById('a-stu-list');
   if (!list.length) { wrap.innerHTML = '<div class="card empty">검색된 학생이 없습니다.</div>'; return; }
