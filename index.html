@@ -2330,6 +2330,10 @@ function runNotionSync() {
         const ms = res.monthlyStats || null;
         const msLineHtml = (ms && ms.monthTitle && ms.count != null) ? `<br>• 월별 통계 학생수: ${esc(ms.monthTitle)} → ${ms.count}명` : '';
         const msLineAlert = (ms && ms.monthTitle && ms.count != null) ? `\n• 월별 통계 학생수: ${ms.monthTitle} → ${ms.count}명` : '';
+
+        const cprDel = (res.cleanedPayReminders && res.cleanedPayReminders.deletedCount) || 0;
+        const cprLineHtml = cprDel > 0 ? `<br>• 캘린더 현장결제 알림 삭제: ${cprDel}건 (수납 확인)` : '';
+        const cprLineAlert = cprDel > 0 ? `\n• 캘린더 현장결제 알림 삭제: ${cprDel}건 (수납 확인)` : '';
         const timeTxt = (res.syncedAt || '').slice(11, 16);
         const staffTxt = s.addedStaffCount > 0 ? ` / 신규강사 +${s.addedStaffCount}명` : '';
 
@@ -2339,7 +2343,8 @@ function runNotionSync() {
           `• 캘린더 자동생성: ${s.calCreatedCount || 0}건<br>` +
           `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건<br>` +
 
-          `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건${msLineHtml}`;
+
+          `• 노션 미납 현황 DB 대조 목록: 미수납 ${u.count || 0}건${msLineHtml}${cprLineHtml}`;
 
         renderApp();
         toast('노션 전체 동기화 완료!');
@@ -2350,7 +2355,8 @@ function runNotionSync() {
           `• 캘린더 자동생성: ${s.calCreatedCount || 0}건\n` +
           `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건\n` +
 
-          `• 노션 미납 현황 DB: ${u.count || 0}건${msLineAlert}`
+
+          `• 노션 미납 현황 DB: ${u.count || 0}건${msLineAlert}${cprLineAlert}`
         );
       })
       .withFailureHandler(err => {
@@ -3576,11 +3582,15 @@ function runCalendarAutoSchedule() {
         const dmCnt = (res.dayMismatchAlerts || []).length;
         const ppCnt = (res.prepaidLastClassAlerts || []).length;
         const nuCnt = (res.notionUnpaidUpdates || []).length;
+
+        const payCnt = (res.paymentCalendarAlerts || []).length;
         let msg = `캘린더 배정 완료! (신규 ${res.addedCount}명`;
         if (wdCnt > 0) msg += ` · 퇴원일정 ${wdCnt}건`;
         if (dmCnt > 0) msg += ` · 요일변경 ${dmCnt}건`;
         if (ppCnt > 0) msg += ` · 선납막회차 ${ppCnt}명`;
         if (nuCnt > 0) msg += ` · 노션미납갱신 ${nuCnt}건`;
+
+        if (payCnt > 0) msg += ` · 현장결제알림 ${payCnt}건`;
         toast(msg + ')');
       })
       .withFailureHandler(err => { showLoad(false); alert('캘린더 자동 배정 오류:\n' + (err.message || err)); })
@@ -3600,6 +3610,8 @@ function renderCalendarSyncReport() {
   const warnList = r.warnings || [];
   const absList = r.absences || [];
   const unpaidUps = r.notionUnpaidUpdates || [];
+
+  const payList = r.paymentCalendarAlerts || [];
   const crUpTxt = r.updatedCreditsCount > 0 ? ` / 회차변경 ${r.updatedCreditsCount}명` : '';
 
   let html = `
@@ -3666,6 +3678,18 @@ function renderCalendarSyncReport() {
       </div>`).join('');
   }
 
+
+  if (payList.length > 0) {
+    html += `<div style="margin-top:10px; font-size:12px; font-weight:800; color:#0e7490;">💳 캘린더 현장결제 알림 (${payList.length}건 · 청록색 종일일정)</div>`;
+    html += payList.map(p => `
+      <div class="cal-warn-item" style="background:#ecfeff; border-color:#a5f3fc; color:#155e75;">
+        <b>${esc(p.title)}</b>
+        <span class="badge badge-blue">${esc(p.teacher || '-')}</span>
+        ${p.action === 'created' ? '<span class="badge badge-green">신규 생성</span>' : (p.action === 'updated' ? '<span class="badge badge-yellow">갱신</span>' : '<span class="badge badge-gray">유지</span>')}
+        <div style="color:#0e7490; margin-top:2px;">↳ ${esc(p.reason)} · 노션 수납 확인 시 자동 삭제됩니다.</div>
+      </div>`).join('');
+  }
+
   if (unpaidUps.length > 0) {
     html += `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#15803d;">🔄 노션 미납 현황 DB 자동 갱신 (${unpaidUps.length}건)</div>`;
     html += unpaidUps.map(u => {
@@ -3707,7 +3731,8 @@ function renderCalendarSyncReport() {
     }).join('');
   }
 
-  if (!wdList.length && !dmList.length && !warnList.length && !absList.length && !unpaidUps.length && !prepaidList.length) {
+
+  if (!wdList.length && !dmList.length && !warnList.length && !absList.length && !unpaidUps.length && !prepaidList.length && !payList.length) {
     html += `<div style="margin-top:6px; font-size:12px; color:var(--ok); font-weight:600;">✅ 경고 없이 모든 수업이 정상 매칭되었습니다.</div>`;
   }
   wrap.innerHTML = html + `</div>`;
