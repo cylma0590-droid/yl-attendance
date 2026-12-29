@@ -931,6 +931,8 @@ let PENDING_EXPAND_SID = '';
 let BATCH_ATT_STATUS = '__AUTO_ATT__';
 let MABS_EXPECTED_CR = 1;
 let MABS_HAS_SCHED = false;
+
+let MABS_TARGET_DATE = '';
 let CURRENT_ATT_LIST = [];
 let EXTRA_TEACHER_IDS = new Set();
 let EXTRA_ADMIN_ATT_IDS = new Set();
@@ -1665,6 +1667,10 @@ function mergePartialIntoState(targetState, res) {
     if (Array.isArray(res.calAlerts)) {
       targetState.calAlerts = res.calAlerts;
     }
+
+    if (Array.isArray(res.calSyncReports)) {
+      targetState.calSyncReports = res.calSyncReports;
+    }
     if (dt && targetState.targetDate === dt) {
       targetState.scheduledIds = Array.isArray(res.scheduledIds) ? res.scheduledIds.slice() : [];
       targetState.scheduledCreditsById = Object.assign({}, res.scheduledCreditsById || {});
@@ -1743,6 +1749,11 @@ function mergePartialIntoState(targetState, res) {
   } else if (res.kind === 'calAlerts') {
     if (Array.isArray(res.calAlerts)) {
       targetState.calAlerts = res.calAlerts;
+    }
+
+  } else if (res.kind === 'calSyncReports') {
+    if (Array.isArray(res.calSyncReports)) {
+      targetState.calSyncReports = res.calSyncReports;
     }
 
   }
@@ -2152,6 +2163,8 @@ function doLogout() {
     SETTLE_EDIT_SIDS = new Set();
     LAST_NOTION_SYNC_HTML = '';
     CAL_SYNC_RESULT = null;
+
+    MABS_TARGET_DATE = '';
     LAST_SERVER_SYNC_MS = 0;
     LAST_SERVER_SYNC_TIME = '';
     LAST_TEACHER_OPTS_KEY = '';
@@ -2478,6 +2491,16 @@ function updateAdminAttTabBadge() {
     : '✅ 출석';
 }
 
+
+function updateAdminSchedTabBadge() {
+  const schedTabBtn = document.getElementById('tab-schedule');
+  if (!schedTabBtn || !STATE) return;
+  const repCnt = Array.isArray(STATE.calSyncReports) ? STATE.calSyncReports.length : 0;
+  schedTabBtn.innerHTML = repCnt > 0
+    ? `📅 배정 <span class="badge badge-blue" style="padding:1px 5px; font-size:10px; vertical-align:middle;">${repCnt}</span>`
+    : '📅 배정';
+}
+
 function syncAdminTeacherFilters() {
   const teachers = (STATE && STATE.teachers) || [];
   const key = teachers.join('|');
@@ -2540,6 +2563,8 @@ function renderApp() {
     document.getElementById('a-att-date').value = ADMIN_ATT_DATE || STATE.targetDate;
     syncAdminTeacherFilters();
     updateAdminAttTabBadge();
+
+    updateAdminSchedTabBadge();
 
     renderAdminUnscheduledAlerts();
 
@@ -3214,11 +3239,15 @@ function addExtraStudentToTeacherView() {
   renderTeacherPanel();
 }
 
-function markAttendance(studentId, status, presetMemo) {
+
+function markAttendance(studentId, status, presetMemo, dateOverride) {
   const stu = (STATE.students || []).find(s => s.id === studentId);
   const stuName = stu ? stu.name : studentId;
 
-  const isSched = Array.isArray(STATE.scheduledIds) && STATE.scheduledIds.includes(studentId);
+
+  const targetDate = dateOverride || STATE.targetDate;
+
+  const isSched = (targetDate === STATE.targetDate) && Array.isArray(STATE.scheduledIds) && STATE.scheduledIds.includes(studentId);
   const schedCr = isSched ? getScheduledCreditsForId(studentId) : 1;
   const newDed = DEDUCT_MAP_CLIENT[status] != null ? DEDUCT_MAP_CLIENT[status] : 0;
 
@@ -3228,7 +3257,9 @@ function markAttendance(studentId, status, presetMemo) {
     }
   }
 
-  const existingMemo = (STATE.dayRecords[studentId] && STATE.dayRecords[studentId].memo) || presetMemo || '';
+
+  const existingRec = getDayRecordForDate_(targetDate, studentId);
+  const existingMemo = (existingRec && existingRec.memo) || presetMemo || '';
   let memo = existingMemo;
 
   const isExactScheduledAtt = isSched && !isSameDayAbsStatus(status) && newDed > 0 && Math.abs(schedCr - newDed) <= 1e-6;
@@ -3242,7 +3273,8 @@ function markAttendance(studentId, status, presetMemo) {
   ATT_SELECTED.delete(studentId);
   enqueueOptimisticOp({
     type: 'markAtt',
-    date: STATE.targetDate,
+
+    date: targetDate,
     studentId,
     status,
     memo,
@@ -3252,12 +3284,18 @@ function markAttendance(studentId, status, presetMemo) {
 }
 
 
-function openSameDayAbsModal(sid, presetMemo, overrideExpectedCredits) {
+
+function openSameDayAbsModal(sid, presetMemo, overrideExpectedCredits, dateOverride) {
   if (!STATE) return;
+
+  const targetDate = dateOverride || STATE.targetDate;
+  MABS_TARGET_DATE = targetDate;
   const stu = (STATE.students || []).find(s => s.id === sid);
   if (!stu) return;
-  const rec = STATE.dayRecords[sid];
-  const isSched = Array.isArray(STATE.scheduledIds) && STATE.scheduledIds.includes(sid);
+
+  const rec = getDayRecordForDate_(targetDate, sid);
+
+  const isSched = (targetDate === STATE.targetDate) && Array.isArray(STATE.scheduledIds) && STATE.scheduledIds.includes(sid);
   const hasOverride = Number(overrideExpectedCredits) > 0;
   const expectedCr = hasOverride ? round1(overrideExpectedCredits) : (isSched ? getScheduledCreditsForId(sid) : 1);
 
@@ -3269,7 +3307,8 @@ function openSameDayAbsModal(sid, presetMemo, overrideExpectedCredits) {
     : getExpectedAbsStatusForCredits(expectedCr);
 
   document.getElementById('mabs-sid').value = sid;
-  document.getElementById('mabs-title').textContent = `🔴 ${stu.name} 당일 결석 처리`;
+
+  document.getElementById('mabs-title').textContent = targetDate !== STATE.targetDate ? `🔴 ${stu.name} 당일 결석 처리 (${targetDate.slice(5)})` : `🔴 ${stu.name} 당일 결석 처리`;
   document.getElementById('mabs-info').innerHTML =
     `오늘 예정: <b>${MABS_HAS_SCHED ? expectedCr + '회' : '배정 외 (기본 1회)'}</b> · 현재 잔여: <b>${stu.remaining}회</b><br>` +
     `차감할 회차를 선택한 뒤 저장해 주세요.`;
@@ -3322,7 +3361,8 @@ function submitSameDayAbsModal() {
   ATT_SELECTED.delete(sid);
   enqueueOptimisticOp({
     type: 'markAtt',
-    date: STATE.targetDate,
+
+    date: MABS_TARGET_DATE || STATE.targetDate,
     studentId: sid,
     status: statusVal,
     memo,
@@ -4085,7 +4125,6 @@ function runCalendarAutoSchedule() {
       .withSuccessHandler(res => {
         showLoad(false);
         applyServerState(res.payload);
-        CAL_SYNC_RESULT = res;
         SCHED_TO_ADD = new Set();
         renderApp();
         const wdCnt = (res.withdrawnAlerts || []).length;
@@ -4182,12 +4221,86 @@ function runHolidayBatchSchedule() {
   });
 }
 
+
+function getDayRecordForDate_(dateStr, sid) {
+  if (!dateStr || !sid) return null;
+  if (Array.isArray(OP_QUEUE) && OP_QUEUE.length > 0) {
+    for (let i = OP_QUEUE.length - 1; i >= 0; i--) {
+      const op = OP_QUEUE[i];
+      if (op.date === dateStr && op.studentId === sid) {
+        if (op.type === 'markAtt') {
+          return {
+            status: op.status,
+            deduct: DEDUCT_MAP_CLIENT[op.status] != null ? DEDUCT_MAP_CLIENT[op.status] : 0,
+            memo: op.memo || ''
+          };
+        }
+        if (op.type === 'cancelAtt') return null;
+      }
+    }
+  }
+  if (STATE && STATE.targetDate === dateStr && STATE.dayRecords && STATE.dayRecords[sid]) {
+    return STATE.dayRecords[sid];
+  }
+  if (DAY_CACHE && DAY_CACHE[dateStr] && DAY_CACHE[dateStr].dayRecords && DAY_CACHE[dateStr].dayRecords[sid]) {
+    return DAY_CACHE[dateStr].dayRecords[sid];
+  }
+  return null;
+}
+
+function dismissCalSyncReportUI(dateStr) {
+  if (!dateStr) return;
+  runAfterQueue(() => {
+    showLoad(true, '배정 알림 닫는 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`[${dateStr.slice(5)}] 배정 알림을 닫았습니다.`);
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .dismissCalSyncReport(AUTH, dateStr);
+  });
+}
+
+function clearAllCalSyncReportsUI() {
+  const list = (STATE && Array.isArray(STATE.calSyncReports)) ? STATE.calSyncReports : [];
+  if (!list.length) return;
+  if (!confirm(`표시 중인 배정 스캔 알림 ${list.length}건을 모두 닫을까요?`)) return;
+  runAfterQueue(() => {
+    showLoad(true, '모든 배정 알림 닫는 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast('모든 배정 알림을 닫았습니다.');
+        renderApp();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message); })
+      .clearAllCalSyncReports(AUTH);
+  });
+}
+
 function renderCalendarSyncReport() {
+
   const wrap = document.getElementById('cal-sync-report');
   if (!wrap) return;
-  if (!CAL_SYNC_RESULT || CAL_SYNC_RESULT.date !== STATE.targetDate) { wrap.innerHTML = ''; return; }
+  const reports = (STATE && Array.isArray(STATE.calSyncReports) && STATE.calSyncReports.length > 0)
+    ? STATE.calSyncReports
+    : [];
+  if (!reports.length) { wrap.innerHTML = ''; return; }
 
-  const r = CAL_SYNC_RESULT;
+  let outerHtml = '';
+  if (reports.length > 1) {
+    outerHtml += `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding:0 2px;">
+        <span style="font-size:12px; font-weight:800; color:#334155;">📆 미확인 배정 스캔 알림 (${reports.length}건 · 닫기 전 유지)</span>
+        <button type="button" class="btn btn-outline btn-sm" style="padding:3px 8px; font-size:11px;" onclick="clearAllCalSyncReportsUI()">모두 닫기</button>
+      </div>`;
+  }
+
+  outerHtml += reports.map(r => {
   const wdList = r.withdrawnAlerts || [];
   const dmList = r.dayMismatchAlerts || [];
   const prepaidList = r.prepaidLastClassAlerts || [];
@@ -4197,12 +4310,20 @@ function renderCalendarSyncReport() {
 
   const payList = r.paymentCalendarAlerts || [];
   const crUpTxt = r.updatedCreditsCount > 0 ? ` / 회차변경 ${r.updatedCreditsCount}명` : '';
-
+  const dateLabel = r.date ? `${r.date.slice(5)}(${getWeekdayKor(r.date)})` : '';
+  const srcTxt = [r.source || '배정', (r.syncedAt || '').slice(11, 16)].filter(Boolean).join(' ');
   let html = `
     <div class="cal-report">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <div style="font-weight:700; font-size:13px;">📆 캘린더 스캔 결과 (${r.calendarCount}개 캘린더 · 신규 +${r.addedCount}명${crUpTxt} / 기존 ${r.alreadyCount}명)</div>
-        <button class="btn btn-outline btn-sm" style="padding:3px 7px; font-size:11px;" onclick="CAL_SYNC_RESULT=null; renderCalendarSyncReport();">닫기</button>
+
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+        <div style="min-width:0;">
+          <div style="font-weight:700; font-size:13px;">
+            📆 ${esc(dateLabel)} 캘린더 스캔 결과
+            <span class="badge badge-blue" style="margin-left:3px;">${esc(srcTxt)}</span>
+          </div>
+          <div class="stu-meta" style="margin-top:2px;">${r.calendarCount}개 캘린더 · 신규 +${r.addedCount}명${crUpTxt} / 기존 ${r.alreadyCount}명 · 직접 닫기 전까지 유지</div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" style="padding:3px 7px; font-size:11px; flex-shrink:0;" onclick="dismissCalSyncReportUI('${esc(r.date)}')">닫기</button>
       </div>`;
 
   if (wdList.length > 0) {
@@ -4222,7 +4343,10 @@ function renderCalendarSyncReport() {
 
     html += dmList.map(d => {
       const sug = d.suggestedDays || d.actualDay;
-      const actionBtn = d.applied
+
+      const liveStu = (STATE && STATE.students || []).find(s => s.id === d.studentId);
+      const isApplied = Boolean(d.applied) || Boolean(liveStu && String(liveStu.days || '').trim() === String(sug || '').trim());
+      const actionBtn = isApplied
         ? `<span class="badge badge-green">✅ 노션 반영 완료 (${esc(sug)})</span>`
         : `<button type="button" class="btn btn-primary btn-sm" style="width:auto; white-space:nowrap; background:#7e22ce;" onclick="applyCalendarDaysToNotion('${esc(d.studentId)}','${esc(sug)}')">🔄 노션 요일 반영 (${esc(sug)})</button>`;
       return `
@@ -4264,7 +4388,8 @@ function renderCalendarSyncReport() {
 
 
   if (payList.length > 0) {
-    html += `<div style="margin-top:10px; font-size:12px; font-weight:800; color:#0e7490;">💳 캘린더 현장결제 알림 (${payList.length}건 · 청록색 종일일정)</div>`;
+
+    html += `<div style="margin-top:10px; font-size:12px; font-weight:800; color:#0e7490;">💳 캘린더 현장결제 알림 (${payList.length}건 · 강사 캘린더 색상 연동)</div>`;
     html += payList.map(p => `
       <div class="cal-warn-item" style="background:#ecfeff; border-color:#a5f3fc; color:#155e75;">
         <b>${esc(p.title)}</b>
@@ -4295,16 +4420,19 @@ function renderCalendarSyncReport() {
     html += `<div style="margin-top:10px; font-size:12px; font-weight:700; color:#1d4ed8;">📌 캘린더 결석 감지 (${absList.length}건) — 자동 배정 제외됨</div>`;
 
     html += absList.map((a, idx) => {
-      const rec = STATE.dayRecords[a.studentId];
+
+      const rec = getDayRecordForDate_(r.date, a.studentId);
       let actionHtml = rec
         ? `<span class="badge badge-green">✅ ${esc(rec.status)}</span>`
 
         : (a.absCode === '결'
 
-            ? `<button class="btn btn-danger btn-sm" style="width:auto; white-space:nowrap;" onclick="handleCalAbsenceAction(${idx})">당일 결석 체크</button>`
+
+            ? `<button class="btn btn-danger btn-sm" style="width:auto; white-space:nowrap;" onclick="handleCalAbsenceAction('${esc(r.date)}', ${idx})">당일 결석 체크</button>`
             : (a.suggestedStatus
 
-                ? `<button class="btn btn-primary btn-sm" style="width:auto; white-space:nowrap;" onclick="handleCalAbsenceAction(${idx})">${esc(a.suggestedStatus)} 체크</button>`
+
+                ? `<button class="btn btn-primary btn-sm" style="width:auto; white-space:nowrap;" onclick="handleCalAbsenceAction('${esc(r.date)}', ${idx})">${esc(a.suggestedStatus)} 체크</button>`
                 : `<span class="badge badge-orange">구분 미기재</span>`));
       return `
         <div class="cal-abs-item">
@@ -4322,18 +4450,27 @@ function renderCalendarSyncReport() {
   if (!wdList.length && !dmList.length && !warnList.length && !absList.length && !unpaidUps.length && !prepaidList.length && !payList.length) {
     html += `<div style="margin-top:6px; font-size:12px; color:var(--ok); font-weight:600;">✅ 경고 없이 모든 수업이 정상 매칭되었습니다.</div>`;
   }
-  wrap.innerHTML = html + `</div>`;
+
+    return html + `</div>`;
+  }).join('');
+
+  wrap.innerHTML = outerHtml;
 }
 
 
-function handleCalAbsenceAction(idx) {
-  const list = (CAL_SYNC_RESULT && Array.isArray(CAL_SYNC_RESULT.absences)) ? CAL_SYNC_RESULT.absences : [];
+
+function handleCalAbsenceAction(reportDate, idx) {
+  const reports = (STATE && Array.isArray(STATE.calSyncReports)) ? STATE.calSyncReports : [];
+  const rep = reports.find(r => r && r.date === reportDate);
+  const list = (rep && Array.isArray(rep.absences)) ? rep.absences : [];
   const a = list[idx];
   if (!a) return;
   if (a.absCode === '결') {
-    openSameDayAbsModal(a.studentId, a.title || '', Number(a.credits) > 0 ? Number(a.credits) : 1);
+
+    openSameDayAbsModal(a.studentId, a.title || '', Number(a.credits) > 0 ? Number(a.credits) : 1, reportDate);
   } else if (a.suggestedStatus) {
-    markAttendance(a.studentId, a.suggestedStatus, a.title || '');
+
+    markAttendance(a.studentId, a.suggestedStatus, a.title || '', reportDate);
   }
 }
 
@@ -4356,14 +4493,6 @@ function applyCalendarDaysToNotion(sid, suggestedDays) {
       .withSuccessHandler(res => {
         showLoad(false);
         applyServerState(res.payload);
-        if (CAL_SYNC_RESULT && Array.isArray(CAL_SYNC_RESULT.dayMismatchAlerts)) {
-          CAL_SYNC_RESULT.dayMismatchAlerts.forEach(item => {
-            if (item.studentId === sid) {
-              item.applied = true;
-              item.suggestedDays = res.days || cleaned;
-            }
-          });
-        }
         toast(res.message || `[${stuName}] 기본수업요일 반영 완료!`);
         renderApp();
       })
