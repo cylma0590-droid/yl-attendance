@@ -545,7 +545,8 @@
       <div id="cal-sync-report"></div>
 
       <div style="display:flex; gap:6px; margin-bottom:10px;">
-        <input id="sched-search" placeholder="학생 이름 검색..." oninput="renderScheduleList()" style="padding:8px 10px; font-size:13px;">
+
+        <input id="sched-search" placeholder="학생 이름 검색..." oninput="debounceRender('sched', renderScheduleList, 120)" style="padding:8px 10px; font-size:13px;">
         <select id="sched-teacher-filter" onchange="renderScheduleList()" style="width:130px; padding:8px; font-size:13px;"></select>
       </div>
 
@@ -579,7 +580,8 @@
       <div id="a-att-missed-alerts"></div>
       <div id="a-att-live-summary"></div>
       <div style="display:flex; gap:6px; margin-bottom:10px;">
-        <input id="att-search" placeholder="학생 이름 검색..." oninput="renderAdminAttendance()" style="padding:8px 10px; font-size:13px;">
+
+        <input id="att-search" placeholder="학생 이름 검색..." oninput="debounceRender('att', renderAdminAttendance, 120)" style="padding:8px 10px; font-size:13px;">
         <select id="att-teacher-filter" onchange="renderAdminAttendance()" style="width:130px; padding:8px; font-size:13px;"></select>
       </div>
       <div id="a-att-batch-bar"></div>
@@ -599,7 +601,8 @@
 
       <div id="a-stu-summary"></div>
       <div style="display:flex; gap:6px; margin-bottom:10px;">
-        <input id="stu-search" placeholder="학생 이름 / 강사 / 과정 검색..." oninput="renderStudentList()" style="flex:1; padding:8px 10px; font-size:13px;">
+
+        <input id="stu-search" placeholder="학생 이름 / 강사 / 과정 검색..." oninput="debounceRender('stu', renderStudentList, 120)" style="flex:1; padding:8px 10px; font-size:13px;">
 
         <select id="stu-status-filter" onchange="renderStudentList()" style="width:116px; padding:8px 6px; font-size:13px;">
 
@@ -858,7 +861,8 @@ const STORAGE_KEYS = {
 };
 
 const QUEUE_EXPIRE_MS = 7 * 24 * 60 * 60 * 1000;
-const BG_STALE_MS = 5000;
+
+const BG_STALE_MS = 25000;
 
 function gasRun() {
   let okCb = function() {};
@@ -941,7 +945,6 @@ let ACTIVE_SETTLE_TEACHER = '';
 let LAST_SETTLE_DATA = null;
 let SETTLE_EDIT_SIDS = new Set();
 let LAST_NOTION_SYNC_HTML = '';
-let CAL_SYNC_RESULT = null;
 let LAST_SERVER_SYNC_MS = 0;
 let LAST_SERVER_SYNC_TIME = '';
 let LAST_TEACHER_OPTS_KEY = '';
@@ -954,6 +957,17 @@ let AFTER_QUEUE_CBS = [];
 let BG_REFRESHING = false;
 let DATA_VERSION = 0;
 let FETCH_SEQ = 0;
+
+let STATE_CACHE_TIMER = null;
+let RENDER_DEBOUNCE_TIMERS = {};
+
+function debounceRender(key, fn, delayMs) {
+  if (RENDER_DEBOUNCE_TIMERS[key]) clearTimeout(RENDER_DEBOUNCE_TIMERS[key]);
+  RENDER_DEBOUNCE_TIMERS[key] = setTimeout(() => {
+    delete RENDER_DEBOUNCE_TIMERS[key];
+    fn();
+  }, delayMs || 120);
+}
 
 const DAYS_KOR = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -1562,7 +1576,6 @@ function switchInMemoryToDate(dateStr, isBackground) {
     CONFIRMED_STATE.dayRecords = Object.assign({}, snap.dayRecords || {});
   }
   if (!isBackground) {
-    CAL_SYNC_RESULT = null;
     SCHED_TO_ADD = new Set();
     ATT_SELECTED = new Set();
     ATT_EXPANDED_IDS = new Set();
@@ -1580,14 +1593,37 @@ function getAccountId(authObj) {
 function getAccountCacheKey(authObj) { return `${STORAGE_KEYS.STATE_PREFIX}${getAccountId(authObj)}`; }
 function getAccountQueueKey(authObj) { return `${STORAGE_KEYS.QUEUE_PREFIX}${getAccountId(authObj)}`; }
 
-function saveStateCache(authObj, payload) {
-  try {
-    if (!payload || payload.partial) return;
-    localStorage.setItem(getAccountCacheKey(authObj), JSON.stringify({ savedAt: Date.now(), payload }));
-    if (Array.isArray(payload.teachers) && payload.teachers.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(payload.teachers));
-    }
-  } catch (e) {}
+
+function saveStateCache(authObj, payload, immediate) {
+
+  if (!payload || payload.partial) return;
+
+  const writeNow = () => {
+
+    try {
+
+      localStorage.setItem(getAccountCacheKey(authObj), JSON.stringify({ savedAt: Date.now(), payload }));
+
+      if (Array.isArray(payload.teachers) && payload.teachers.length > 0) {
+
+        localStorage.setItem(STORAGE_KEYS.TEACHERS, JSON.stringify(payload.teachers));
+
+      }
+
+    } catch (e) {}
+  };
+  if (STATE_CACHE_TIMER) {
+    clearTimeout(STATE_CACHE_TIMER);
+    STATE_CACHE_TIMER = null;
+  }
+  if (immediate) {
+    writeNow();
+  } else {
+    STATE_CACHE_TIMER = setTimeout(() => {
+      STATE_CACHE_TIMER = null;
+      writeNow();
+    }, 0);
+  }
 }
 
 function loadStateCache(authObj) {
@@ -1756,6 +1792,49 @@ function mergePartialIntoState(targetState, res) {
       targetState.calSyncReports = res.calSyncReports;
     }
 
+  } else if (res.kind === 'schedule') {
+    if (res.date) {
+      const prevRecs = (DAY_CACHE[res.date] && DAY_CACHE[res.date].dayRecords) || {};
+      DAY_CACHE[res.date] = {
+        scheduledIds: Array.isArray(res.scheduledIds) ? res.scheduledIds.slice() : [],
+        scheduledCreditsById: Object.assign({}, res.scheduledCreditsById || {}),
+        dayRecords: Object.assign({}, prevRecs)
+      };
+      DAY_SYNC_MS[res.date] = Date.now();
+    }
+    if (targetState.targetDate === res.date) {
+      targetState.scheduledIds = Array.isArray(res.scheduledIds) ? res.scheduledIds.slice() : [];
+      targetState.scheduledCreditsById = Object.assign({}, res.scheduledCreditsById || {});
+    }
+    if (res.clearPendingDate && targetState.pendingSchedulesByStu) {
+      Object.keys(targetState.pendingSchedulesByStu).forEach(sid => {
+        targetState.pendingSchedulesByStu[sid] =
+          normalizePendingList(targetState.pendingSchedulesByStu[sid]).filter(it => it.date !== res.clearPendingDate);
+      });
+    }
+    if (res.pendingSchedulesByStu && targetState.user && targetState.user.role === 'admin') {
+      if (!targetState.pendingSchedulesByStu) targetState.pendingSchedulesByStu = {};
+      Object.keys(res.pendingSchedulesByStu).forEach(sid => {
+        targetState.pendingSchedulesByStu[sid] = res.pendingSchedulesByStu[sid];
+      });
+    }
+    if (Array.isArray(res.missedAttendanceAlerts)) {
+      targetState.missedAttendanceAlerts = res.missedAttendanceAlerts;
+    }
+    if (Array.isArray(res.notionUnpaidList)) {
+      targetState.notionUnpaidList = res.notionUnpaidList;
+    }
+    if (typeof res.notionUnpaidSyncedAt === 'string' && res.notionUnpaidSyncedAt) {
+      targetState.notionUnpaidSyncedAt = res.notionUnpaidSyncedAt;
+    }
+  } else if (res.kind === 'notionUnpaid') {
+    if (Array.isArray(res.notionUnpaidList)) {
+      targetState.notionUnpaidList = res.notionUnpaidList;
+    }
+    if (typeof res.notionUnpaidSyncedAt === 'string') {
+      targetState.notionUnpaidSyncedAt = res.notionUnpaidSyncedAt;
+    }
+
   }
 }
 
@@ -1777,6 +1856,8 @@ function applyServerState(payload) {
 /* ================= 즉시 반영 UI · 영구 대기열 · 자동 복구/재시도 엔진 ================= */
 
 window.addEventListener('beforeunload', function(e) {
+
+  if (STATE_CACHE_TIMER && CONFIRMED_STATE && AUTH && AUTH.pin) { saveStateCache(AUTH, CONFIRMED_STATE, true); }
   if (OP_QUEUE.length > 0) {
     PAGE_UNLOADING = true;
     saveOpQueue();
@@ -1785,6 +1866,8 @@ window.addEventListener('beforeunload', function(e) {
   }
 });
 window.addEventListener('pagehide', function() {
+
+  if (STATE_CACHE_TIMER && CONFIRMED_STATE && AUTH && AUTH.pin) { saveStateCache(AUTH, CONFIRMED_STATE, true); }
   if (OP_QUEUE.length > 0) { PAGE_UNLOADING = true; saveOpQueue(); }
 });
 window.addEventListener('pageshow', function() {
@@ -2162,9 +2245,12 @@ function doLogout() {
     LAST_SETTLE_DATA = null;
     SETTLE_EDIT_SIDS = new Set();
     LAST_NOTION_SYNC_HTML = '';
-    CAL_SYNC_RESULT = null;
 
     MABS_TARGET_DATE = '';
+
+    if (typeof ALERT_VIEW_MODE !== 'undefined') ALERT_VIEW_MODE = 'status';
+    if (typeof ALERT_DATE_FILTER !== 'undefined') ALERT_DATE_FILTER = 'all';
+    if (STATE_CACHE_TIMER) { clearTimeout(STATE_CACHE_TIMER); STATE_CACHE_TIMER = null; }
     LAST_SERVER_SYNC_MS = 0;
     LAST_SERVER_SYNC_TIME = '';
     LAST_TEACHER_OPTS_KEY = '';
@@ -2225,7 +2311,6 @@ function fetchData(targetDate, silentFail, isBackground) {
       else STATE = deepClone(res);
 
       if (prevDate && prevDate !== STATE.targetDate) {
-        CAL_SYNC_RESULT = null;
         SCHED_TO_ADD = new Set();
         ATT_SELECTED = new Set();
         ATT_EXPANDED_IDS = new Set();
@@ -2342,7 +2427,6 @@ function reloadWithDate(dateStr, tabContext) {
     else if (ctx === 'att') ADMIN_ATT_DATE = dateStr;
   }
   runAfterQueue(() => {
-    CAL_SYNC_RESULT = null;
     fetchDaySnapshotOnly(dateStr, false, false);
   });
 }
@@ -3310,12 +3394,14 @@ function openSameDayAbsModal(sid, presetMemo, overrideExpectedCredits, dateOverr
 
   document.getElementById('mabs-title').textContent = targetDate !== STATE.targetDate ? `🔴 ${stu.name} 당일 결석 처리 (${targetDate.slice(5)})` : `🔴 ${stu.name} 당일 결석 처리`;
   document.getElementById('mabs-info').innerHTML =
-    `오늘 예정: <b>${MABS_HAS_SCHED ? expectedCr + '회' : '배정 외 (기본 1회)'}</b> · 현재 잔여: <b>${stu.remaining}회</b><br>` +
+
+    `${targetDate !== STATE.targetDate ? esc(fmtMD(targetDate)) : '오늘'} 예정: <b>${MABS_HAS_SCHED ? expectedCr + '회' : '배정 외 (기본 1회)'}</b> · 현재 잔여: <b>${stu.remaining}회</b><br>` +
     `차감할 회차를 선택한 뒤 저장해 주세요.`;
 
   document.getElementById('mabs-opts').innerHTML = SAME_DAY_ABS_OPTIONS.map(opt => {
     const isExpOpt = MABS_HAS_SCHED && Math.abs(opt.deduct - expectedCr) <= 1e-6;
-    const subTxt = isExpOpt ? '★ 오늘 예정 회차' : `${opt.deduct}회 차감`;
+
+    const subTxt = isExpOpt ? '★ 예정 회차' : `${opt.deduct}회 차감`;
     return `
       <button type="button" class="abs-opt-btn" data-val="${esc(opt.val)}" onclick="selectSameDayAbsOption('${esc(opt.val)}')">
         -${opt.deduct}회 차감
@@ -3340,7 +3426,9 @@ function selectSameDayAbsOption(statusVal) {
 
   const warnEl = document.getElementById('mabs-warn');
   if (MABS_HAS_SCHED && Math.abs(MABS_EXPECTED_CR - ded) > 1e-6) {
-    warnEl.textContent = `⚠️ 오늘 예정은 ${MABS_EXPECTED_CR}회 수업이지만 ${ded}회 차감으로 선택되어 있습니다. 맞는지 확인 후 저장해 주세요.`;
+
+    const dtPrefix = (MABS_TARGET_DATE && STATE && MABS_TARGET_DATE !== STATE.targetDate) ? fmtMD(MABS_TARGET_DATE) : '오늘';
+    warnEl.textContent = `⚠️ ${dtPrefix} 예정은 ${MABS_EXPECTED_CR}회 수업이지만 ${ded}회 차감으로 선택되어 있습니다. 맞는지 확인 후 저장해 주세요.`;
     warnEl.style.display = 'block';
   } else {
     warnEl.style.display = 'none';
@@ -3431,7 +3519,8 @@ function switchAdminTab(tab) {
         }
         return;
       }
-      runAfterQueue(() => { CAL_SYNC_RESULT = null; fetchDaySnapshotOnly(desired, false, false); });
+
+      runAfterQueue(() => { fetchDaySnapshotOnly(desired, false, false); });
       return;
     }
   } else if (tab === 'att') {
@@ -3445,7 +3534,8 @@ function switchAdminTab(tab) {
         }
         return;
       }
-      runAfterQueue(() => { CAL_SYNC_RESULT = null; fetchDaySnapshotOnly(desired, false, false); });
+
+      runAfterQueue(() => { fetchDaySnapshotOnly(desired, false, false); });
       return;
     }
   }
@@ -3753,11 +3843,8 @@ function findNotionUnpaidMatch(stu, unpaidList) {
 
 
 function renderAdminAlerts() {
-
   ALERT_MSG_STORE = {};
-
   PENDING_BULK_UNPAID_ITEMS = [];
-  ALERT_MSG_STORE = {}; PENDING_BULK_UNPAID_ITEMS = [];
   const active = STATE.students.filter(s => s.status === '재원');
   const pendingMap = STATE.pendingSchedulesByStu || {};
   const unpaidList = STATE.notionUnpaidList || [];
@@ -4382,7 +4469,6 @@ function runHolidayBatchSchedule() {
       .withSuccessHandler(res => {
         showLoad(false);
         applyServerState(res.payload);
-        CAL_SYNC_RESULT = null;
         SCHED_TO_ADD = new Set();
         renderApp();
         const t = res.totals || {};
