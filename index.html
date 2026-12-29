@@ -1721,10 +1721,8 @@ function mergePartialIntoState(targetState, res) {
       res.students.forEach(u => byId.set(u.id, u));
       targetState.students = Array.from(byId.values());
     }
-    if (res.date) {
-      if (!DAY_CACHE[res.date]) {
-        DAY_CACHE[res.date] = { scheduledIds: [], scheduledCreditsById: {}, dayRecords: {} };
-      }
+
+    if (res.date && DAY_CACHE[res.date]) {
       if (!DAY_CACHE[res.date].dayRecords) DAY_CACHE[res.date].dayRecords = {};
       (res.studentIds || []).forEach(sid => {
         if (res.dayRecords && res.dayRecords[sid]) DAY_CACHE[res.date].dayRecords[sid] = res.dayRecords[sid];
@@ -1959,9 +1957,20 @@ function applyOptimisticCycleDelta_(stu, delta, opDate) {
   }
 }
 
+
 function replayOptimisticState() {
   if (!CONFIRMED_STATE) return;
   const next = deepClone(CONFIRMED_STATE);
+  const virtRecsByDate = {};
+  const getVirtRecs = (dt) => {
+    if (!dt) return next.dayRecords || {};
+    if (next.targetDate === dt) return next.dayRecords || {};
+    if (!virtRecsByDate[dt]) {
+      const cached = DAY_CACHE[dt] && DAY_CACHE[dt].dayRecords ? DAY_CACHE[dt].dayRecords : {};
+      virtRecsByDate[dt] = deepClone(cached) || {};
+    }
+    return virtRecsByDate[dt];
+  };
 
   OP_QUEUE.forEach(op => {
     if ((op.type === 'markAtt' || op.type === 'removeSched') && Array.isArray(next.missedAttendanceAlerts)) {
@@ -1969,46 +1978,47 @@ function replayOptimisticState() {
         m => !(m.date === op.date && m.studentId === op.studentId)
       );
     }
-
     if (op.type === 'cancelAtt' && Array.isArray(next.unscheduledAlerts)) {
       next.unscheduledAlerts = next.unscheduledAlerts.filter(
         u => !(u.date === op.date && u.studentId === op.studentId)
       );
     }
-    if (op.date && next.targetDate !== op.date) return;
+
+    const isSameDate = (!op.date || next.targetDate === op.date);
+    const dayRecs = getVirtRecs(op.date);
 
     if (op.type === 'markAtt') {
       const stu = (next.students || []).find(s => s.id === op.studentId);
-      const prevRec = next.dayRecords[op.studentId];
+      const prevRec = dayRecs[op.studentId];
       const prevDed = prevRec ? Number(prevRec.deduct || 0) : 0;
       const newDed = DEDUCT_MAP_CLIENT[op.status] != null ? DEDUCT_MAP_CLIENT[op.status] : 0;
       if (stu) {
         stu.remaining = round1(stu.remaining + prevDed - newDed);
-
         applyOptimisticCycleDelta_(stu, round1(newDed - prevDed), op.date);
         if (stu.rawStatus === '퇴원예정' && stu.remaining <= 0) stu.status = '퇴원';
         else if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
       }
-      next.dayRecords[op.studentId] = { status: op.status, deduct: newDed, memo: op.memo || '' };
+      dayRecs[op.studentId] = { status: op.status, deduct: newDed, memo: op.memo || '' };
       if (next.pendingSchedulesByStu && next.pendingSchedulesByStu[op.studentId]) {
         next.pendingSchedulesByStu[op.studentId] =
           normalizePendingList(next.pendingSchedulesByStu[op.studentId]).filter(it => it.date !== op.date);
       }
     } else if (op.type === 'cancelAtt') {
       const stu = (next.students || []).find(s => s.id === op.studentId);
-      const prevRec = next.dayRecords[op.studentId];
+      const prevRec = dayRecs[op.studentId];
       if (prevRec) {
         if (stu) {
           stu.remaining = round1(stu.remaining + Number(prevRec.deduct || 0));
-
           applyOptimisticCycleDelta_(stu, -Number(prevRec.deduct || 0), op.date);
           if (stu.rawStatus === '퇴원예정' && stu.remaining > 0) stu.status = '퇴원예정';
         }
-        delete next.dayRecords[op.studentId];
-        if (next.scheduledIds.includes(op.studentId) && op.date >= next.today && next.pendingSchedulesByStu) {
+        delete dayRecs[op.studentId];
+        const schedSnap = isSameDate ? next : (op.date ? DAY_CACHE[op.date] : null);
+        const isSchedOnOpDate = Boolean(schedSnap && Array.isArray(schedSnap.scheduledIds) && schedSnap.scheduledIds.includes(op.studentId));
+        if (isSchedOnOpDate && op.date >= next.today && next.pendingSchedulesByStu) {
           const arr = normalizePendingList(next.pendingSchedulesByStu[op.studentId]);
           if (!arr.some(it => it.date === op.date)) {
-            const cr = (next.scheduledCreditsById && Number(next.scheduledCreditsById[op.studentId])) || 1;
+            const cr = (schedSnap.scheduledCreditsById && Number(schedSnap.scheduledCreditsById[op.studentId])) || 1;
             arr.push({ date: op.date, credits: round1(cr) });
             arr.sort((a, b) => a.date.localeCompare(b.date));
             next.pendingSchedulesByStu[op.studentId] = arr;
@@ -2016,8 +2026,10 @@ function replayOptimisticState() {
         }
       }
     } else if (op.type === 'removeSched') {
-      next.scheduledIds = (next.scheduledIds || []).filter(id => id !== op.studentId);
-      if (next.scheduledCreditsById) delete next.scheduledCreditsById[op.studentId];
+      if (isSameDate) {
+        next.scheduledIds = (next.scheduledIds || []).filter(id => id !== op.studentId);
+        if (next.scheduledCreditsById) delete next.scheduledCreditsById[op.studentId];
+      }
       if (next.pendingSchedulesByStu && next.pendingSchedulesByStu[op.studentId]) {
         next.pendingSchedulesByStu[op.studentId] =
           normalizePendingList(next.pendingSchedulesByStu[op.studentId]).filter(it => it.date !== op.date);
@@ -5616,7 +5628,10 @@ function renderSettlementResult(res) {
           : '';
         const statusWarnTag = l.refundHold
           ? `<span class="badge badge-red" style="font-size:10px; padding:1px 6px;">⚠️ 환불·취소 감지 (0원 보류)</span>`
-          : (l.withdrawnWarn ? `<span class="badge badge-orange" style="font-size:10px; padding:1px 6px;">⚠️ 퇴원생 확인</span>` : '');
+
+          : (l.sameMonthRefundWarn
+              ? `<span class="badge badge-red" style="font-size:10px; padding:1px 6px;" title="${esc(l.sameMonthRefundInfo || '')}">⚠️ 당월 환불·취소 확인${l.sameMonthRefundInfo ? ' (' + esc(l.sameMonthRefundInfo) + ')' : ''}</span>`
+              : (l.withdrawnWarn ? `<span class="badge badge-orange" style="font-size:10px; padding:1px 6px;">⚠️ 퇴원생 확인</span>` : ''));
         const diffHint = feeDiff
           ? `<span class="badge badge-yellow" style="font-size:10px; padding:1px 6px;">실입금 ${fmtWon(l.paidAmount)} / 정상가 ${fmtWon(l.monthlyFee)}</span>`
           : '';
