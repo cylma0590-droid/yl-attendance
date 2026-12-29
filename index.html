@@ -720,19 +720,28 @@
 <div id="modal-charge" class="modal-bg" onclick="if(event.target===this) closeModal('modal-charge')">
   <div class="modal">
     <div class="modal-head">
-      <h3 id="mc-title">회차 충전 (수납 반영)</h3>
+
+      <h3 id="mc-title">회차 충전 / 차감</h3>
       <button class="btn btn-outline btn-sm" onclick="closeModal('modal-charge')">닫기</button>
     </div>
     <div id="mc-info" style="font-size:13px; color:var(--muted); margin-bottom:8px;"></div>
+
+  <div class="role-tabs" style="margin-bottom:10px;">
+    <div id="mc-tab-add" class="role-tab active" onclick="setChargeModalMode('add')">➕ 회차 충전</div>
+    <div id="mc-tab-deduct" class="role-tab" onclick="setChargeModalMode('deduct')">➖ 회차 차감·소멸</div>
+  </div>
     <div id="mc-quick" class="quick-btns"></div>
-    <label>충전 회차 직접 입력 (환불·차감은 마이너스 입력 가능)</label>
+
+    <label id="mc-amount-label">충전 회차 직접 입력</label>
     <input id="mc-amount" type="number" step="0.5" placeholder="예: 4, 8, 12">
-    <label>결제일</label>
+
+    <label id="mc-date-label">결제일</label>
     <input id="mc-date" type="date">
     <label>메모 (선택)</label>
     <input id="mc-memo" placeholder="예: 3개월 선납, 12월분 수납 등">
     <div style="margin-top:14px;">
-      <button class="btn btn-primary" onclick="submitCharge()">충전 저장하기</button>
+
+      <button id="mc-submit-btn" class="btn btn-primary" onclick="submitCharge()">충전 저장하기</button>
     </div>
   </div>
 </div>
@@ -849,6 +858,25 @@
   </div>
 </div>
 
+
+<!-- 모달: 말일 정산 귀속 강사 변경 -->
+<div id="modal-settle-teacher" class="modal-bg" onclick="if(event.target===this) closeModal('modal-settle-teacher')">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>👤 정산 귀속 강사 변경</h3>
+      <button class="btn btn-outline btn-sm" onclick="closeModal('modal-settle-teacher')">닫기</button>
+    </div>
+    <input type="hidden" id="mst-page-id">
+    <div id="mst-info" class="hint-box" style="margin-bottom:10px;"></div>
+    <label>귀속할 담당 강사 선택</label>
+    <select id="mst-teacher-select"></select>
+    <div style="display:flex; gap:6px; margin-top:14px;">
+      <button type="button" class="btn btn-primary" style="flex:1;" onclick="submitSettlementTeacherOverride()">귀속 저장</button>
+      <button id="mst-reset-btn" type="button" class="btn btn-outline" style="width:auto;" onclick="resetSettlementTeacherOverride()">자동 복원</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // Apps Script 웹앱 배포 URL (새 배포로 주소가 바뀐 경우에만 이 한 줄을 수정하세요)
 const API_URL = 'https://script.google.com/macros/s/AKfycbzYZrQ2KhA7VV84IuwW1V0Vg-ypz8CAjDc072LqX_OCwwbfS3MYlBOe3C7Z-KsnCQSQFQ/exec';
@@ -941,6 +969,9 @@ let CURRENT_ATT_LIST = [];
 let EXTRA_TEACHER_IDS = new Set();
 let EXTRA_ADMIN_ATT_IDS = new Set();
 let CHARGE_TARGET_ID = null;
+
+let CHARGE_MODAL_MODE = 'add';
+let CHARGE_DISMISS_ALERT_ID = '';
 let ACTIVE_SETTLE_TEACHER = '';
 let LAST_SETTLE_DATA = null;
 let SETTLE_EDIT_SIDS = new Set();
@@ -1128,7 +1159,8 @@ function evalPrepaidLastClassClient(stu, targetDt, targetCredits, pendingItems, 
     remInCycle = Math.max(0, round1(cycleReq - stu.cycleUsed));
   } else {
     const remMod = round1(stu.remaining % def);
-    if (remMod > 1e-6 && (stu.carryover || 0) <= 0) {
+
+    if (stu.hasInitPartial && remMod > 1e-6 && (stu.carryover || 0) <= 0) {
       cycleReq = def;
       remInCycle = remMod;
     } else {
@@ -1307,7 +1339,8 @@ function getCycleBaseStateClient(stu, targetDate) {
   const rem = round1(stu.remaining || 0);
   if (rem > 0) {
     const remMod = round1(rem % def);
-    if (remMod > 1e-6 && carry <= 0) {
+
+    if (stu.hasInitPartial && remMod > 1e-6 && carry <= 0) {
       return { used: round1(def - remMod), req: def, def: def, isExpiredReset: false };
     }
     return { used: 0, req: round1(def + carry), def: def, isExpiredReset: false };
@@ -1770,6 +1803,10 @@ function mergePartialIntoState(targetState, res) {
       const byId = new Map((targetState.students || []).map(s => [s.id, s]));
       res.students.forEach(u => byId.set(u.id, u));
       targetState.students = Array.from(byId.values());
+    }
+
+    if (Array.isArray(res.calAlerts)) {
+      targetState.calAlerts = res.calAlerts;
     }
   } else if (res.kind === 'staff') {
     if (Array.isArray(res.teachers)) targetState.teachers = res.teachers.slice();
@@ -2494,7 +2531,9 @@ function runNotionSync() {
         const promCnt = (res.promotedUnpaid && res.promotedUnpaid.updatedCount) || 0;
         const promLineHtml = promCnt > 0 ? `<br>• 노션 미납 예정일 자동 승계: ${promCnt}건` : '';
         const promLineAlert = promCnt > 0 ? `\n• 노션 미납 예정일 자동 승계: ${promCnt}건` : '';
+
         const delNotionCnt = (s && s.deletedInNotionCount) || 0;
+        const partialRefundTxt = (c.partialRefundCount || 0) > 0 ? ` / 부분환불 보류 ${c.partialRefundCount}건` : '';
         const delLineHtml = delNotionCnt > 0 ? `<br>• ⚠️ 노션 삭제 원생 감지: ${delNotionCnt}명 (상단 알림 확인)` : '';
         const delLineAlert = delNotionCnt > 0 ? `\n• ⚠️ 노션 삭제 원생 감지: ${delNotionCnt}명 (상단 알림 확인)` : '';
         const timeTxt = (res.syncedAt || '').slice(11, 16);
@@ -2505,7 +2544,8 @@ function runNotionSync() {
 
           `• 원생: 신규 ${s.added || 0}명 / 갱신 ${s.updated || 0}명${staffTxt} (재원 ${s.cntActive || 0} · 휴원 ${s.cntLeave || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})<br>` +
           `• 캘린더 자동생성: ${s.calCreatedCount || 0}건<br>` +
-          `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건<br>` +
+
+          `• 입출금: 수강료 충전 ${c.chargedCount || 0}건 / 환불·취소 ${c.refundCount || 0}건${partialRefundTxt}<br>` +
 
 
 
@@ -2519,7 +2559,8 @@ function runNotionSync() {
 
           `  (재원 ${s.cntActive || 0} · 휴원 ${s.cntLeave || 0} · 퇴원예정 ${s.cntPending || 0} · 퇴원 ${s.cntWithdrawn || 0})\n` +
           `• 캘린더 자동생성: ${s.calCreatedCount || 0}건\n` +
-          `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건\n` +
+
+          `• 수강료 충전: ${c.chargedCount || 0}건 / 환불·취소: ${c.refundCount || 0}건${partialRefundTxt}\n` +
 
 
 
@@ -2753,7 +2794,10 @@ function renderAdminCalPersistAlerts() {
     modifyNeeded: { icon: '📝', label: '신규생 수정필요', cls: 'badge-orange' },
     matchFail: { icon: '⚠️', label: '매칭 실패·확인', cls: 'badge-yellow' },
     dayMismatch: { icon: '📅', label: '반복 요일 변경', cls: 'badge-purple' },
-    notionDeleted: { icon: '🗑️', label: '노션 삭제 감지', cls: 'badge-red' }
+    notionDeleted: { icon: '🗑️', label: '노션 삭제 감지', cls: 'badge-red' },
+
+    partialRefund: { icon: '💸', label: '부분환불 회차확인', cls: 'badge-red' },
+    teacherChanged: { icon: '🔄', label: '강사 변경·정산확인', cls: 'badge-orange' }
   };
 
   const rowsHtml = list.map((item, idx) => {
@@ -2762,8 +2806,14 @@ function renderAdminCalPersistAlerts() {
     const headTitle = item.type === 'dayMismatch'
       ? `[${item.teacher || '-'}] ${item.studentName || ''} (노션 ${item.notionDays || '-'} → 반복 ${item.suggestedDays || item.actualDay || '-'})`
       : (item.type === 'notionDeleted'
+
           ? `${item.studentName || ''} (${item.teacher || '-'} · 현재 ${item.studentStatus || ''})`
-          : `[${item.teacher || '-'}] ${item.time || ''} · ${item.title || item.studentName || ''}`);
+
+          : (item.type === 'partialRefund'
+              ? `${item.studentName || ''} (${item.teacher || '-'} · ${item.amount ? fmtWon(item.amount) : '부분환불'})`
+              : (item.type === 'teacherChanged'
+                  ? `${item.studentName || ''} (${item.fromTeacher || '-'} → ${item.toTeacher || '-'})`
+                  : `[${item.teacher || '-'}] ${item.time || ''} · ${item.title || item.studentName || ''}`)));
     const subTxt = item.type === 'withdrawn'
       ? `출석부 ${item.studentName || ''} 학생은 현재 ${item.studentStatus || '퇴원'} 상태입니다. 캘린더에서 삭제해 주세요.`
       : (item.type === 'dayMismatch'
@@ -2771,7 +2821,13 @@ function renderAdminCalPersistAlerts() {
           : (item.reason || ''));
     const extraBtn = item.type === 'dayMismatch'
       ? `<button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:4px 8px; font-size:11px; background:#7e22ce; white-space:nowrap;" onclick="applyPersistedDayMismatch(${idx})">🔄 요일 반영</button>`
-      : '';
+
+      : (item.type === 'partialRefund'
+
+          ? `<button type="button" class="btn btn-danger btn-sm" style="width:auto; padding:4px 8px; font-size:11px; white-space:nowrap;" onclick="openDeductFromPartialRefund(${idx})">➖ 회차 차감</button>`
+          : (item.type === 'teacherChanged'
+              ? `<button type="button" class="btn btn-outline btn-sm" style="width:auto; padding:4px 8px; font-size:11px; white-space:nowrap;" onclick="jumpToSettlementForTeacher('${esc(item.fromTeacher || '')}')">💰 정산 이동</button>`
+              : ''));
     return `
       <div class="cal-persist-row">
         <div style="min-width:0;">
@@ -2841,6 +2897,30 @@ function applyPersistedDayMismatch(idx) {
   const item = list[idx];
   if (!item || !item.studentId) return;
   applyCalendarDaysToNotion(item.studentId, item.suggestedDays || item.actualDay || '');
+}
+
+
+function openDeductFromPartialRefund(idx) {
+  const list = (STATE && Array.isArray(STATE.calAlerts)) ? STATE.calAlerts : [];
+  const item = list[idx];
+  if (!item || !item.studentId) return;
+  const memoTxt = item.amount ? `부분환불 차감 (${fmtWon(item.amount)})` : '부분환불 차감';
+  openChargeModal(item.studentId, 'deduct', memoTxt, item.id || '');
+}
+
+function jumpToSettlementForTeacher(teacherName) {
+  switchAdminTab('settle');
+  if (teacherName) {
+    const sel = document.getElementById('settle-teacher');
+    if (sel) {
+      const opt = Array.from(sel.options).find(o => o.value === teacherName);
+      if (opt) {
+        sel.value = teacherName;
+        ACTIVE_SETTLE_TEACHER = teacherName;
+        renderSettleTeacherChips();
+      }
+    }
+  }
 }
 
 /* ================= 이전 날짜 출석 미체크 알림 (최근 30일 · 강사/운영자 공용) ================= */
@@ -5216,7 +5296,8 @@ function renderStudentList() {
         ${carryBoxes}
         <div class="row-actions">
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부 이력</button>
-          <button class="btn btn-ok btn-sm" onclick="openChargeModal('${esc(s.id)}')">💳 회차 충전</button>
+
+          <button class="btn btn-ok btn-sm" onclick="openChargeModal('${esc(s.id)}')">💳 충전/차감</button>
           <button class="btn btn-outline btn-sm" onclick="editStudentDefaultCredits('${esc(s.id)}')">⚙️ 기본회차</button>
           ${extraBtns}
           <button class="btn btn-outline btn-sm" onclick="cycleStatus('${esc(s.id)}')">상태 변경</button>
@@ -5466,12 +5547,14 @@ function recalcSettlementTotals() {
         l.amount = Math.round(base * (rate / 100));
         sBase += base;
         sAmt += l.amount;
-        if (base > 0) sPayCnt += 1;
+
+        if (!l.isDiffPay && base > 0) sPayCnt += 1;
       });
       s.payCount = sPayCnt;
       s.totalBaseAmount = sBase;
       s.totalAmount = sAmt;
-      if (sPayCnt > 0) activeStu += 1;
+
+      if (sPayCnt > 0 || sBase > 0) activeStu += 1;
       totalPay += sPayCnt;
       gross += sAmt;
     });
@@ -5559,6 +5642,57 @@ function setTuitionLogBasePreset(stuIdx, logIdx, amountVal, label) {
   toast(`${label} (${fmtWon(log.baseAmount)}) 반영`);
 }
 
+
+function openSettlementTeacherModal(pageId, stuName, currentTeacher, isOverridden) {
+  if (!pageId) return;
+  document.getElementById('mst-page-id').value = pageId;
+  document.getElementById('mst-info').innerHTML = `<b>${esc(stuName)}</b> 결제 건의 말일 정산 귀속 강사를 변경합니다.<br>현재 귀속: <b>${esc(currentTeacher || '-')}</b>${isOverridden ? ' (수동 지정됨)' : ' (자동 배정)'}`;
+  const teachers = getTeacherSettleList().map(t => t.name);
+  const sel = document.getElementById('mst-teacher-select');
+  sel.innerHTML = teachers.map(t => `<option value="${esc(t)}" ${t === currentTeacher ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  if (currentTeacher && !teachers.includes(currentTeacher)) {
+    sel.innerHTML = `<option value="${esc(currentTeacher)}" selected>${esc(currentTeacher)}</option>` + sel.innerHTML;
+  }
+  const resetBtn = document.getElementById('mst-reset-btn');
+  if (resetBtn) resetBtn.style.display = isOverridden ? 'inline-block' : 'none';
+  document.getElementById('modal-settle-teacher').classList.add('open');
+}
+
+function submitSettlementTeacherOverride() {
+  const pageId = document.getElementById('mst-page-id').value;
+  const teacherName = document.getElementById('mst-teacher-select').value;
+  if (!pageId || !teacherName) return;
+  closeModal('modal-settle-teacher');
+  applySettlementTeacherOverride_(pageId, teacherName, `귀속 강사를 [${teacherName}]로 변경했습니다.`);
+}
+
+function resetSettlementTeacherOverride() {
+  const pageId = document.getElementById('mst-page-id').value;
+  if (!pageId) return;
+  closeModal('modal-settle-teacher');
+  applySettlementTeacherOverride_(pageId, '__AUTO__', '자동 귀속으로 복원했습니다.');
+}
+
+function quickBringSettlementLog(pageId, targetTeacher, stuName) {
+  if (!pageId || !targetTeacher) return;
+  if (!confirm(`[${stuName}] 결제 건을 [${targetTeacher}] 강사 정산으로 가져오시겠습니까?`)) return;
+  applySettlementTeacherOverride_(pageId, targetTeacher, `[${stuName}] 건을 [${targetTeacher}] 정산으로 이동했습니다.`);
+}
+
+function applySettlementTeacherOverride_(pageId, teacherName, successMsg) {
+  runAfterQueue(() => {
+    showLoad(true, '정산 귀속 강사 저장 중...');
+    gasRun()
+      .withSuccessHandler(() => {
+        showLoad(false);
+        toast(successMsg);
+        loadSettlement();
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message || err); })
+      .setSettlementTeacherOverride(AUTH, pageId, teacherName);
+  });
+}
+
 function renderSettlementResult(res) {
   const wrap = document.getElementById('settle-result');
   if (!res) { wrap.innerHTML = ''; return; }
@@ -5604,7 +5738,30 @@ function renderSettlementResult(res) {
         <button class="btn btn-outline btn-sm" style="width:100%;" type="button" onclick="copySettlementText()">📋 정산서(강사료 포함) 복사</button>
       </div>`;
 
-    if (!res.students || !res.students.length) {
+
+    const anomalyLines = [];
+    (res.students || []).forEach(s => {
+      (s.logs || []).forEach(l => {
+        const dtShort = (l.origDate || l.date || '').slice(5);
+        if (l.refundHold) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 이월 환불·취소 감지 → 0원 보류`);
+        else if (l.sameMonthRefundWarn) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 당월 환불·취소 확인 (${esc(l.sameMonthRefundInfo || '')})`);
+        else if (l.withdrawnWarn) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 퇴원생 이월 건 확인 필요`);
+        if (l.teacherChangeWarn) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 강사 변경 감지 (${esc(l.teacherChangeInfo || '')}) — 귀속 강사 확인`);
+      });
+    });
+    const reassignedList = Array.isArray(res.reassignedLogs) ? res.reassignedLogs : [];
+    if (reassignedList.length > 0) {
+      anomalyLines.push(`• 타 강사 배정된 강사변경·조정 내역 <b>${reassignedList.length}건</b> (하단 확인)`);
+    }
+    if (anomalyLines.length > 0) {
+      html += `<div class="card" style="background:#fff7ed; border-color:#fdba74;">
+        <div style="font-weight:800; font-size:13px; color:#c2410c; margin-bottom:4px;">⚠️ 정산 이상 감지 · 확인 필요 (${anomalyLines.length}건)</div>
+        <div style="font-size:12px; color:#9a3412; line-height:1.55;">${anomalyLines.join('<br>')}</div>
+      </div>`;
+    }
+
+
+    if ((!res.students || !res.students.length) && reassignedList.length === 0) {
       wrap.innerHTML = html + '<div class="card empty">해당 기간 노션 입출금내역에 [수강료] 수납 기록이 없습니다.</div>';
       return;
     }
@@ -5612,7 +5769,8 @@ function renderSettlementResult(res) {
     html += res.students.map((s, sIdx) => {
 
       const logLines = s.logs.map((l, lIdx) => {
-        const feeDiff = l.monthlyFee > 0 && l.paidAmount !== l.monthlyFee;
+
+        const feeDiff = !l.isDiffPay && l.monthlyFee > 0 && l.paidAmount > 0 && l.paidAmount !== l.monthlyFee;
         const presetBtns = [];
         if (l.paidAmount > 0 && l.baseAmount !== l.paidAmount) {
           presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="setTuitionLogBasePreset(${sIdx}, ${lIdx}, ${l.paidAmount}, '실제 입금액')">실입금</button>`);
@@ -5623,6 +5781,17 @@ function renderSettlementResult(res) {
         if (l.baseAmount > 0) {
           presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="setTuitionLogBasePreset(${sIdx}, ${lIdx}, 0, '0원 제외')">0원</button>`);
         }
+
+        if (l.pageId) {
+          presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:#1d4ed8; border-color:#bfdbfe;" onclick="openSettlementTeacherModal('${esc(l.pageId)}', '${esc(s.name)}', '${esc(l.assignedTeacher || s.teacher || '')}', ${l.isOverridden ? 'true' : 'false'})">👤 귀속변경</button>`);
+        }
+        const diffPayTag = l.isDiffPay ? `<span class="badge badge-purple" style="font-size:10px; padding:1px 6px;">차액결제</span>` : '';
+        const teacherChgTag = l.teacherChangeWarn
+          ? `<span class="badge badge-orange" style="font-size:10px; padding:1px 6px;">🔄 강사변경${l.teacherChangeInfo ? ' (' + esc(l.teacherChangeInfo) + ')' : ''}</span>`
+          : '';
+        const overrideTag = l.isOverridden
+          ? `<span class="badge badge-blue" style="font-size:10px; padding:1px 6px;">👤 귀속지정</span>`
+          : '';
         const prepayTag = (l.prepayTotal > 1)
           ? `<span class="badge badge-blue" style="font-size:10px; padding:1px 6px;">${l.prepayTotal}개월 선납 ${l.prepayIndex}/${l.prepayTotal}</span>`
           : '';
@@ -5641,7 +5810,8 @@ function renderSettlementResult(res) {
         return `
           <div class="pay-edit-row">
             <div style="min-width:0; flex:1;">
-              <div><b>${dateLabel}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${prepayTag} ${statusWarnTag} ${diffHint}</div>
+
+              <div><b>${dateLabel}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${diffPayTag} ${prepayTag} ${teacherChgTag} ${overrideTag} ${statusWarnTag} ${diffHint}</div>
             </div>
             <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
               <span style="color:var(--muted); font-size:11px;">기준</span>
@@ -5657,7 +5827,8 @@ function renderSettlementResult(res) {
           <div class="stu-top" style="margin-bottom:6px;">
             <div>
               <div class="stu-name">${esc(s.name)} ${res.teacher === '전체 강사' ? '<span class="badge badge-gray">' + esc(s.teacher) + '</span>' : ''}</div>
-              <div class="stu-meta">${s.payCount}회 수납${s.monthlyFee > 0 ? ' · 매월 수강료 ' + fmtWon(s.monthlyFee) : ''}</div>
+
+              <div class="stu-meta">${s.payCount > 0 ? s.payCount + '회 수납' : '차액결제'}${s.monthlyFee > 0 ? ' · 매월 수강료 ' + fmtWon(s.monthlyFee) : ''}</div>
             </div>
             <div style="text-align:right;">
               <div style="font-size:16px; font-weight:800; color:#15803d;">${fmtWon(s.totalAmount)}</div>
@@ -5667,6 +5838,31 @@ function renderSettlementResult(res) {
           <div>${logLines}</div>
         </div>`;
     }).join('');
+
+
+    if (reassignedList.length > 0) {
+      const targetTeacherForBring = (res.teacher && res.teacher !== '전체 강사') ? res.teacher : '';
+      html += `<div class="card" style="background:#f8fafc; border-color:#cbd5e1;">
+        <div style="font-weight:800; font-size:13px; color:#334155; margin-bottom:6px;">🔄 강사 변경·조정으로 타 강사 배정된 내역 (${reassignedList.length}건)</div>
+        <div class="stu-meta" style="margin-bottom:8px;">현재 다른 강사 정산에 포함되어 있습니다. 이 강사 정산으로 가져와야 하면 버튼을 눌러 변경하세요.</div>
+        ${reassignedList.map(item => {
+          const dtShort = (item.origDate || item.date || '').slice(5);
+          const pTag = item.prepayTotal > 1 ? ` <span class="badge badge-blue" style="font-size:10px;">선납 ${item.prepayIndex}/${item.prepayTotal}</span>` : '';
+          const dTag = item.isDiffPay ? ` <span class="badge badge-purple" style="font-size:10px;">차액결제</span>` : '';
+          const chgTag = item.teacherChangeInfo ? ` <span class="badge badge-orange" style="font-size:10px;">${esc(item.teacherChangeInfo)}</span>` : '';
+          const bringBtn = targetTeacherForBring
+            ? `<button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:3px 8px; font-size:11px; white-space:nowrap;" onclick="quickBringSettlementLog('${esc(item.pageId)}', '${esc(targetTeacherForBring)}', '${esc(item.studentName)}')">← ${esc(targetTeacherForBring)}로 가져오기</button>`
+            : '';
+          return `<div class="pay-edit-row">
+            <div style="min-width:0; flex:1;">
+              <b>${esc(item.studentName)}</b> · ${esc(dtShort)} · ${fmtWon(item.paidAmount)} ${dTag}${pTag}${chgTag}
+              <div class="stu-meta">현재 배정: <b>${esc(item.assignedTeacher)}</b>${item.isOverridden ? ' (귀속지정)' : ''}</div>
+            </div>
+            <div style="flex-shrink:0;">${bringBtn}</div>
+          </div>`;
+        }).join('')}
+      </div>`;
+    }
 
     wrap.innerHTML = html;
     return;
@@ -5775,9 +5971,12 @@ function copySettlementText() {
       if (!activeLogs.length) return;
       const dates = activeLogs.map(l => {
         const dt = (l.origDate || l.date).slice(5);
+
+        if (l.isDiffPay) return dt + '(차액)';
         return l.prepayTotal > 1 ? `${dt}(선납${l.prepayIndex}/${l.prepayTotal})` : dt;
       }).join(', ');
-      lines.push(`• ${s.name}: ${activeLogs.length}회 [${dates}] → ${fmtWon(s.totalAmount)}`);
+
+      lines.push(`• ${s.name}: ${s.payCount > 0 ? s.payCount + '회' : '차액'} [${dates}] → ${fmtWon(s.totalAmount)}`);
     });
   } else {
     lines = [
@@ -6138,17 +6337,76 @@ function openHistory(sid) {
         html += `<div style="font-weight:700; margin:16px 0 6px;">💳 결제(회차 충전) 기록 (${res.charges.length}건)</div>`;
         html += !res.charges.length
           ? `<div class="empty" style="padding:12px;">충전 기록 없음 (초기 잔여: ${s.initCredits}회)</div>`
-          : res.charges.map(c => `
+
+          : res.charges.map((c, cIdx) => {
+
+              const notionBadge = c.notionLedgerId ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">노션</span> ' : '';
+              const adminBtns = (isAdmin && c.recordId)
+                ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="editChargeRecordUI('${esc(s.id)}', '${esc(c.recordId)}', ${Number(c.amount) || 0}, '${esc(c.memo || '')}', ${c.notionLedgerId ? 'true' : 'false'})">수정</button>
+                   <button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="cancelChargeRecordUI('${esc(s.id)}', '${esc(c.recordId)}', ${Number(c.amount) || 0}, ${c.notionLedgerId ? 'true' : 'false'})">취소</button>`
+                : '';
+              return `
               <div class="hist-row">
-                <div><b>${c.date}</b> ${c.memo ? '· ' + esc(c.memo) : ''}</div>
-                <span class="badge ${c.amount >= 0 ? 'badge-green' : 'badge-red'}">${c.amount >= 0 ? '+' + c.amount : c.amount}회</span>
-              </div>`).join('');
+                <div style="min-width:0;"><b>${esc(c.date)}</b> ${notionBadge}${c.memo ? '· ' + esc(c.memo) : ''}</div>
+                <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                  <span class="badge ${c.amount > 0 ? 'badge-green' : (c.amount < 0 ? 'badge-red' : 'badge-gray')}">${c.amount > 0 ? '+' + c.amount : c.amount}회</span>
+                  ${adminBtns}
+                </div>
+              </div>`;
+            }).join('');
 
         document.getElementById('mh-body').innerHTML = html;
         document.getElementById('modal-hist').classList.add('open');
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
       .getStudentHistory(AUTH, sid);
+  });
+}
+
+
+function editChargeRecordUI(sid, recordId, curAmt, curMemo, isNotionLinked) {
+  const stu = (STATE && STATE.students || []).find(s => s.id === sid);
+  const stuName = stu ? stu.name : sid;
+  const note = isNotionLinked ? '\n(※ 노션 연동 기록: 회차 숫자만 안전하게 변경되며 자동 동기화로 덮어쓰이지 않습니다.)' : '';
+  const input = prompt(`[${stuName}] 결제(충전) 회차를 수정합니다.\n현재: ${curAmt}회 (${curMemo || '메모 없음'})${note}\n\n변경할 회차 숫자를 입력해 주세요 (예: 4, 8, 0, -2):`, String(curAmt));
+  if (input === null) return;
+  const num = Number(String(input).trim());
+  if (String(input).trim() === '' || isNaN(num)) return toast('올바른 숫자를 입력해 주세요.');
+  const rounded = round1(num);
+  runAfterQueue(() => {
+    showLoad(true, '충전 회차 수정 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(`충전 회차가 ${rounded}회로 수정되었습니다.`);
+        renderApp();
+        openHistory(sid);
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message || err); })
+      .updateChargeRecord(AUTH, { recordId, studentId: sid, amount: rounded }, STATE.targetDate);
+  });
+}
+
+function cancelChargeRecordUI(sid, recordId, curAmt, isNotionLinked) {
+  const stu = (STATE && STATE.students || []).find(s => s.id === sid);
+  const stuName = stu ? stu.name : sid;
+  const msg = isNotionLinked
+    ? `[${stuName}] 노션 연동 기록 (${curAmt}회)을 취소(0회 무효화)할까요?\n\n※ 30분 뒤 자동 동기화에서 재충전되지 않도록 행은 유지하고 회차만 0회로 변경됩니다.`
+    : `[${stuName}] 충전/차감 기록 (${curAmt}회)을 삭제할까요?`;
+  if (!confirm(msg)) return;
+  runAfterQueue(() => {
+    showLoad(true, '결제 기록 취소 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        toast(res && res.cancelMode === 'zeroed' ? '노션 연동 기록을 0회로 무효화했습니다.' : '결제 기록을 삭제했습니다.');
+        renderApp();
+        openHistory(sid);
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message || err); })
+      .cancelChargeRecord(AUTH, { recordId, studentId: sid }, STATE.targetDate);
   });
 }
 
@@ -6164,38 +6422,119 @@ function quickCharge(sid, amt) {
   });
 }
 
-function openChargeModal(sid) {
+
+function openChargeModal(sid, initialMode, presetMemo, dismissAlertId) {
   const stu = STATE.students.find(s => s.id === sid);
   if (!stu) return;
   CHARGE_TARGET_ID = sid;
-  document.getElementById('mc-title').textContent = `💳 ${stu.name} 회차 충전`;
 
+  CHARGE_DISMISS_ALERT_ID = dismissAlertId || '';
 
+  document.getElementById('mc-title').textContent = `💳 ${stu.name} 회차 충전 / 차감`;
   const rInfo = getStudentRoundInfo(stu, { mode: 'status' });
   document.getElementById('mc-info').textContent = `${rInfo ? rInfo.shortText + ' · ' : ''}현재 잔여: ${stu.remaining}회 / 기본 1개월: ${stu.defaultCredits}회`;
-
-  document.getElementById('mc-amount').value = stu.defaultCredits;
   document.getElementById('mc-date').value = STATE.today;
-  document.getElementById('mc-memo').value = '';
-  document.getElementById('mc-quick').innerHTML = [1, 2, 3].map(m => {
-    const val = stu.defaultCredits * m;
-    return `<button class="btn btn-outline btn-sm" onclick="document.getElementById('mc-amount').value=${val}">${m}개월 (+${val})</button>`;
-  }).join('');
+
+  document.getElementById('mc-memo').value = presetMemo || '';
+
+  setChargeModalMode(initialMode === 'deduct' ? 'deduct' : 'add');
   document.getElementById('modal-charge').classList.add('open');
 }
 
+
+function setChargeModalMode(mode) {
+  CHARGE_MODAL_MODE = (mode === 'deduct') ? 'deduct' : 'add';
+  const stu = (STATE && STATE.students || []).find(s => s.id === CHARGE_TARGET_ID);
+  const tabAdd = document.getElementById('mc-tab-add');
+  const tabDed = document.getElementById('mc-tab-deduct');
+  if (tabAdd) tabAdd.classList.toggle('active', CHARGE_MODAL_MODE === 'add');
+  if (tabDed) {
+    tabDed.classList.toggle('active', CHARGE_MODAL_MODE === 'deduct');
+    tabDed.style.background = CHARGE_MODAL_MODE === 'deduct' ? 'var(--danger)' : '';
+    tabDed.style.borderColor = CHARGE_MODAL_MODE === 'deduct' ? 'var(--danger)' : '';
+  }
+  const amtInput = document.getElementById('mc-amount');
+  const amtLbl = document.getElementById('mc-amount-label');
+  const dateLbl = document.getElementById('mc-date-label');
+  const memoInput = document.getElementById('mc-memo');
+  const submitBtn = document.getElementById('mc-submit-btn');
+  const quickWrap = document.getElementById('mc-quick');
+  const def = stu ? (Number(stu.defaultCredits) || 4) : 4;
+  const rem = stu ? round1(stu.remaining || 0) : 0;
+
+  if (CHARGE_MODAL_MODE === 'deduct') {
+    if (amtLbl) amtLbl.textContent = '차감할 회차 입력 (숫자만 입력하면 자동 차감)';
+    if (dateLbl) dateLbl.textContent = '차감 기준일';
+    if (amtInput) { amtInput.placeholder = '예: 1, 2, 4'; amtInput.value = rem > 0 ? Math.min(1, rem) : 1; }
+    if (memoInput && !memoInput.value) memoInput.placeholder = '예: 부분환불 차감, 회차 조정, 소멸 등';
+    if (submitBtn) {
+      submitBtn.textContent = '➖ 회차 차감 저장';
+
+      submitBtn.className = 'btn btn-danger';
+      submitBtn.style.width = '100%';
+    }
+    if (quickWrap) {
+      const btns = [
+        `<button type="button" class="btn btn-outline btn-sm" style="color:var(--danger); border-color:#fecaca;" onclick="document.getElementById('mc-amount').value=1">-1회</button>`,
+        `<button type="button" class="btn btn-outline btn-sm" style="color:var(--danger); border-color:#fecaca;" onclick="document.getElementById('mc-amount').value=2">-2회</button>`,
+        rem > 0
+          ? `<button type="button" class="btn btn-outline btn-sm" style="color:var(--danger); border-color:#fecaca;" onclick="document.getElementById('mc-amount').value=${rem}">전액소멸 (-${rem})</button>`
+          : `<button type="button" class="btn btn-outline btn-sm" style="color:var(--danger); border-color:#fecaca;" onclick="document.getElementById('mc-amount').value=${def}">-${def}회</button>`
+      ];
+      quickWrap.innerHTML = btns.join('');
+    }
+  } else {
+    if (amtLbl) amtLbl.textContent = '충전 회차 직접 입력';
+    if (dateLbl) dateLbl.textContent = '결제일';
+    if (amtInput) { amtInput.placeholder = '예: 4, 8, 12'; amtInput.value = def; }
+    if (memoInput && !memoInput.value) memoInput.placeholder = '예: 3개월 선납, 12월분 수납 등';
+    if (submitBtn) {
+      submitBtn.textContent = '➕ 회차 충전 저장';
+
+      submitBtn.className = 'btn btn-primary';
+      submitBtn.style.width = '100%';
+    }
+    if (quickWrap) {
+      quickWrap.innerHTML = [1, 2, 3].map(m => {
+        const val = def * m;
+        return `<button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('mc-amount').value=${val}">${m}개월 (+${val})</button>`;
+      }).join('');
+    }
+  }
+}
+
 function submitCharge() {
-  const amount = document.getElementById('mc-amount').value;
+
+  const rawVal = Number(document.getElementById('mc-amount').value);
   const payDate = document.getElementById('mc-date').value;
   const memo = document.getElementById('mc-memo').value.trim();
-  if (!amount || Number(amount) === 0) return toast('충전할 회차를 입력해 주세요.');
+
+  if (!rawVal || isNaN(rawVal)) return toast(CHARGE_MODAL_MODE === 'deduct' ? '차감할 회차를 입력해 주세요.' : '충전할 회차를 입력해 주세요.');
+
+  const finalAmount = CHARGE_MODAL_MODE === 'deduct' ? -Math.abs(round1(rawVal)) : Math.abs(round1(rawVal));
+  const dismissAlertId = CHARGE_DISMISS_ALERT_ID || '';
+  if (CHARGE_MODAL_MODE === 'deduct') {
+    const stu = (STATE && STATE.students || []).find(s => s.id === CHARGE_TARGET_ID);
+    if (!confirm(`[${stu ? stu.name : ''}] 잔여 회차에서 ${Math.abs(finalAmount)}회를 차감(${finalAmount}회)하시겠습니까?`)) return;
+  }
   closeModal('modal-charge');
+
+  CHARGE_DISMISS_ALERT_ID = '';
   runAfterQueue(() => {
-    showLoad(true);
+
+    showLoad(true, finalAmount < 0 ? '회차 차감 저장 중...' : '회차 충전 저장 중...');
     gasRun()
-      .withSuccessHandler(res => { showLoad(false); applyServerState(res); toast('회차가 충전되었습니다!'); renderApp(); })
+
+      .withSuccessHandler(res => {
+
+        showLoad(false);
+        applyServerState(res);
+        toast(finalAmount < 0 ? `${Math.abs(finalAmount)}회 차감 완료!` : `+${finalAmount}회 충전 완료!`);
+        renderApp();
+      })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
-      .chargeCredits(AUTH, { studentId: CHARGE_TARGET_ID, amount, payDate, memo }, STATE.targetDate);
+
+      .chargeCredits(AUTH, { studentId: CHARGE_TARGET_ID, amount: finalAmount, payDate, memo, dismissAlertId }, STATE.targetDate);
   });
 }
 
