@@ -3657,6 +3657,27 @@ function buildUnpaidMessageClient(stu, opts) {
   if (method === '입금') infoLines.push(`입금 계좌: ${BANK_ACCOUNT_CLIENT}`);
   infoLines.push(THREE_MONTH_PROMO_CLIENT);
 
+
+  if (kind === 'unknown_method') {
+    const subKind = o.subKind || 'last';
+    const secondLine = subKind === 'expired'
+      ? `${name} 학생의 수강 1개월 기간이 만료되었습니다.`
+      : (subKind === 'overdue'
+          ? `내일은 ${name} 학생 ${roundNum <= 1 ? '새로운 1' : roundNum}회차 수업입니다.`
+          : `내일은 ${name} 학생 ${def}회차 수업입니다.`);
+    return [
+      '안녕하세요 와이엘실용음악학원입니다!🎵',
+      secondLine,
+      '재등록 방법 안내드리겠습니다.',
+      '1. 직접 오시거나 학생편에 카드를 보내주셔서 수납하는 방법',
+      '2. 학원 계좌로 입금을 주시는 방법',
+      '3. 결제선생이라는 비대면 원격 결제 서비스를 이용하는 방법 (결제하실 분이 다른 분이면 결제하실 분에게 공유 해주시면 됩니다.)',
+      '세 방법 중 어느 방법이 편하실까요?',
+      '3개월 납부 할인을 원하시거나 궁금하신 점 있으시다면 편하게 아래 링크로 채팅 주세요!',
+      KAKAO_LINK_CLIENT
+    ].join('\n');
+  }
+
   if (kind === 'last_onsite') {
     return [
       '안녕하세요. 와이엘실용음악학원입니다🎵',
@@ -3995,13 +4016,15 @@ function renderAdminAlerts() {
     const def = Math.max(1, Math.round(Number(s.defaultCredits) || 4));
     const preRoundNum = projRem < -1e-6 ? (((Math.ceil(round1(-projRem) - 1e-6) - 1) % def) + 1) : 1;
     const postRoundNum = s.remaining < -1e-6 ? (((Math.ceil(round1(-s.remaining) - 1e-6) - 1) % def) + 1) : preRoundNum;
+
     const method = classifyPayMethodClient(s.payMethod);
-    const effMethod = method || '입금';
-    const msgBtns = method === '현장'
-      ? registerMsgBtn(`ov_pre_${s.id}`, `${preRoundNum}회차 전날 안내`, buildUnpaidMessageClient(s, { kind: 'pre_round', method: '현장', roundNum: preRoundNum }))
-      : registerMsgBtn(`ov_pre_${s.id}`, `${preRoundNum}회차 전날`, buildUnpaidMessageClient(s, { kind: 'pre_round', method: effMethod, roundNum: preRoundNum }))
-        + registerMsgBtn(`ov_post_${s.id}`, `${postRoundNum}회차 수업후`, buildUnpaidMessageClient(s, { kind: 'post_round', method: effMethod, roundNum: postRoundNum }));
-    const reserveHint = (method === '현장' && trig && trig.date && trig.date > STATE.today)
+    const msgBtns = !method
+      ? registerMsgBtn(`ov_unk_${s.id}`, '재등록 방식 안내', buildUnpaidMessageClient(s, { kind: 'unknown_method', subKind: 'overdue', roundNum: preRoundNum }))
+      : (method === '현장'
+          ? registerMsgBtn(`ov_pre_${s.id}`, `${preRoundNum}회차 전날 안내`, buildUnpaidMessageClient(s, { kind: 'pre_round', method: '현장', roundNum: preRoundNum }))
+          : registerMsgBtn(`ov_pre_${s.id}`, `${preRoundNum}회차 전날`, buildUnpaidMessageClient(s, { kind: 'pre_round', method: method, roundNum: preRoundNum }))
+            + registerMsgBtn(`ov_post_${s.id}`, `${postRoundNum}회차 수업후`, buildUnpaidMessageClient(s, { kind: 'post_round', method: method, roundNum: postRoundNum })));
+    const reserveHint = ((method === '현장' || !method) && trig && trig.date && trig.date > STATE.today)
       ? `<div class="stu-meta" style="color:#854d0e;">⏰ 예약 카톡 권장: <b>${esc(fmtMD(addDaysStr(trig.date, -1)))} 18:30</b> (${esc(fmtMD(trig.date))} 전날)</div>`
       : '';
     const projTxt = (schedCredits > 0 && projRem !== s.remaining) ? ` · <b style="color:var(--danger);">배정 반영 시 ${projRem}회</b>` : '';
@@ -4030,11 +4053,14 @@ function renderAdminAlerts() {
   const renderLastClassCard = ({ stu: s, pendingItems, schedCredits, trig, projRem }, showKindTag) => {
     const firstSchedDate = (trig && trig.date) || STATE.today;
     const autoRound = calcNotionUnpaidRoundLabel(s, projRem, false);
+
     const method = classifyPayMethodClient(s.payMethod);
-    const lastMsgBtn = method === '현장'
-      ? registerMsgBtn(`lc_${s.id}`, '막회차 전날 안내', buildUnpaidMessageClient(s, { kind: 'last_onsite', method: '현장' }))
-      : (method === '결제선생' ? '' : registerMsgBtn(`lc_${s.id}`, '막회차 당일 안내', buildUnpaidMessageClient(s, { kind: 'last_transfer', method: '입금' })));
-    const reserveHint = (method === '현장' && trig && trig.date && trig.date > STATE.today)
+    const lastMsgBtn = !method
+      ? registerMsgBtn(`lc_unk_${s.id}`, '재등록 방식 안내', buildUnpaidMessageClient(s, { kind: 'unknown_method', subKind: 'last' }))
+      : (method === '현장'
+          ? registerMsgBtn(`lc_${s.id}`, '막회차 전날 안내', buildUnpaidMessageClient(s, { kind: 'last_onsite', method: '현장' }))
+          : (method === '결제선생' ? '' : registerMsgBtn(`lc_${s.id}`, '막회차 당일 안내', buildUnpaidMessageClient(s, { kind: 'last_transfer', method: '입금' }))));
+    const reserveHint = ((method === '현장' || !method) && trig && trig.date && trig.date > STATE.today)
       ? `<div class="stu-meta" style="color:#854d0e;">⏰ 예약 카톡 권장: <b>${esc(fmtMD(addDaysStr(trig.date, -1)))} 18:30</b> (${esc(fmtMD(trig.date))} 전날)</div>`
       : '';
     const kindTag = showKindTag ? '<span class="badge badge-yellow">🟡 막회차</span> ' : '';
@@ -4066,9 +4092,12 @@ function renderAdminAlerts() {
     const rInfo = getStudentRoundInfo(s, { mode: 'status' });
     const isExpired = s.expiryDate < STATE.today;
     const expTargetDt = (pendingItems.length > 0 ? pendingItems[0].date : '') || s.expiryDate || STATE.today;
-    const expMethod = classifyPayMethodClient(s.payMethod) || '입금';
+
+    const rawExpMethod = classifyPayMethodClient(s.payMethod);
     const expMsgBtn = s.status === '재원'
-      ? registerMsgBtn(`exp_${s.id}`, '한달기간끝 안내', buildUnpaidMessageClient(s, { kind: 'expired', method: expMethod }))
+      ? (!rawExpMethod
+          ? registerMsgBtn(`exp_unk_${s.id}`, '재등록 방식 안내', buildUnpaidMessageClient(s, { kind: 'unknown_method', subKind: 'expired' }))
+          : registerMsgBtn(`exp_${s.id}`, '한달기간끝 안내', buildUnpaidMessageClient(s, { kind: 'expired', method: rawExpMethod })))
       : '';
     const expBadge = isExpired
       ? `<span class="badge badge-purple">기간 만료 (${s.expiryDate.slice(5)}까지)</span>`
