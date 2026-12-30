@@ -249,9 +249,23 @@
   .pay-box .p-lbl { font-size: 11px; color: var(--muted); font-weight: 600; }
   .pay-box.net .p-lbl { color: #cbd5e1; }
   .pay-box .p-val { font-size: 15px; font-weight: 800; margin-top: 3px; word-break: keep-all; }
+
   .pay-edit-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-    padding: 6px 0; border-top: 1px dashed #e2e8f0; font-size: 12px;
+
+    display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap;
+
+    padding: 8px 0; border-top: 1px dashed #e2e8f0; font-size: 12px;
+
+  }
+  .pay-edit-info { flex: 1 1 220px; min-width: 0; line-height: 1.45; word-break: keep-all; }
+  .pay-edit-ctrl { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; flex-shrink: 0; }
+  .pay-edit-amt { white-space: nowrap; }
+  @media (max-width: 560px) {
+    .pay-edit-row { flex-direction: column; align-items: stretch; gap: 6px; }
+    .pay-edit-info { flex: none; width: 100%; }
+    .pay-edit-ctrl { width: 100%; justify-content: flex-start; }
+    .pay-edit-ctrl .pay-input { width: 82px; }
+    .pay-edit-amt { margin-left: auto; }
   }
   .pay-input {
     width: 96px; padding: 4px 7px; font-size: 12px; font-weight: 700; text-align: right;
@@ -6394,7 +6408,8 @@ function renderSettlementResult(res) {
   const adjList = Array.isArray(res.adjustments) ? res.adjustments : [];
   const adjRowsHtml = adjList.map((adj, aIdx) => `
     <div style="display:flex; align-items:center; gap:4px; margin-top:6px;">
-      <input type="text" class="pay-input" style="flex:1; text-align:left;" placeholder="항목명 (예: 현금 제외)" value="${esc(adj.label || '')}" onchange="updateSettleAdjustment(${aIdx}, 'label', this.value)">
+
+      <input type="text" class="pay-input" style="flex:1; min-width:0; text-align:left;" placeholder="항목명 (예: 현금 제외)" value="${esc(adj.label || '')}" onchange="updateSettleAdjustment(${aIdx}, 'label', this.value)">
       <input type="number" step="1000" class="pay-input" style="width:105px;" placeholder="금액(-/+)" value="${adj.amount || 0}" onchange="updateSettleAdjustment(${aIdx}, 'amount', this.value)">
       <button type="button" class="btn-x" title="삭제" onclick="removeSettleAdjustment(${aIdx})">✕</button>
     </div>`).join('');
@@ -6524,17 +6539,20 @@ function renderSettlementResult(res) {
           : esc(l.date.slice(5));
         return `
           <div class="pay-edit-row">
-            <div style="min-width:0; flex:1;">
+
+            <div class="pay-edit-info">
 
 
               <div><b>${dateLabel}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${diffPayTag} ${carryoverTag} ${prepayTag} ${teacherChgTag} ${overrideTag} ${statusWarnTag} ${diffHint}</div>
               ${l.pageTitle ? `<div class="stu-meta" style="margin-top:2px; color:#475569;">📄 ${esc(l.pageTitle)}</div>` : ''}
             </div>
-            <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+
+            <div class="pay-edit-ctrl">
               <span style="color:var(--muted); font-size:11px;">기준</span>
               <input type="number" step="1000" class="pay-input" value="${l.baseAmount}" onchange="updateTuitionLogBase(${sIdx}, ${lIdx}, this.value)">
               ${presetBtns.join('')}
-              <b style="color:${l.amount > 0 ? '#15803d' : '#94a3b8'}; min-width:74px; text-align:right;">→ ${fmtWon(l.amount)}</b>
+
+              <b class="pay-edit-amt" style="color:${l.amount > 0 ? '#15803d' : '#94a3b8'}; min-width:74px; text-align:right;">→ ${fmtWon(l.amount)}</b>
             </div>
           </div>`;
       }).join('');
@@ -6565,13 +6583,15 @@ function renderSettlementResult(res) {
       return `
         <div class="card">
           <div class="stu-top" style="margin-bottom:6px;">
-            <div>
+
+            <div style="min-width:0; flex:1;">
               <div class="stu-name">${esc(s.name)} ${res.teacher === '전체 강사' ? '<span class="badge badge-gray">' + esc(s.teacher) + '</span>' : ''}</div>
 
 
               <div class="stu-meta">${firstDtTxt ? firstDtTxt + ' · ' : ''}${s.payCount > 0 ? s.payCount + '회 수납' : '차액결제'}${s.monthlyFee > 0 ? ' · 매월 수강료 ' + fmtWon(s.monthlyFee) : ''}</div>
             </div>
-            <div style="text-align:right;">
+
+            <div style="text-align:right; flex-shrink:0; white-space:nowrap;">
               <div style="font-size:16px; font-weight:800; color:#15803d;">${fmtWon(s.totalAmount)}</div>
 
               <div class="stu-meta" style="margin-top:0;">기준합 ${fmtWon(s.totalBaseAmount)}</div>
@@ -6597,11 +6617,13 @@ function renderSettlementResult(res) {
             ? `<button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:3px 8px; font-size:11px; white-space:nowrap;" onclick="quickBringSettlementLog('${esc(item.pageId)}', '${esc(targetTeacherForBring)}', '${esc(item.studentName)}')">← ${esc(targetTeacherForBring)}로 가져오기</button>`
             : '';
           return `<div class="pay-edit-row">
-            <div style="min-width:0; flex:1;">
+
+            <div class="pay-edit-info">
               <b>${esc(item.studentName)}</b> · ${esc(dtShort)} · ${fmtWon(item.paidAmount)} ${dTag}${pTag}${chgTag}
               <div class="stu-meta">현재 배정: <b>${esc(item.assignedTeacher)}</b>${item.isOverridden ? ' (귀속지정)' : ''}</div>
             </div>
-            <div style="flex-shrink:0;">${bringBtn}</div>
+
+            <div class="pay-edit-ctrl">${bringBtn}</div>
           </div>`;
         }).join('')}
       </div>`;
@@ -6671,11 +6693,14 @@ function renderSettlementResult(res) {
         const delManualBtn = l.isManual ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="removeManualLessonLog(${sIdx}, ${lIdx})">삭제</button>` : '';
         return `
           <div class="pay-edit-row" style="color:${color};">
-            <div>${esc(l.date.slice(5))} · ${esc(l.status)} <b>(${dedTxt})</b>${l.memo ? ' · ' + esc(l.memo) : ''}</div>
-            <div style="display:flex; align-items:center; gap:4px;">
+
+            <div class="pay-edit-info">${esc(l.date.slice(5))} · ${esc(l.status)} <b>(${dedTxt})</b>${l.memo ? ' · ' + esc(l.memo) : ''}</div>
+
+            <div class="pay-edit-ctrl">
               <span style="font-size:11px; color:var(--muted);">1회단가</span>
               <input type="number" step="500" class="pay-input" value="${l.unitPrice}" onchange="updateLessonLogUnitPrice(${sIdx}, ${lIdx}, this.value)">
-              <b style="color:#1e293b; min-width:70px; text-align:right;">= ${fmtWon(l.amount)}</b>
+
+              <b class="pay-edit-amt" style="color:#1e293b; min-width:70px; text-align:right;">= ${fmtWon(l.amount)}</b>
               ${delManualBtn}
             </div>
           </div>`;
@@ -6719,11 +6744,13 @@ function renderSettlementResult(res) {
     return `
       <div class="card">
         <div class="stu-top" style="margin-bottom:6px;">
-          <div>
+
+          <div style="min-width:0; flex:1;">
             <div class="stu-name">${esc(s.name)} ${feeMissingWarn} ${res.teacher === '전체 강사' ? '<span class="badge badge-gray">' + esc(s.teacher) + '</span>' : ''}</div>
             <div class="stu-meta">${s.credits}회 (${s.classDays}일) · ${feeSub}</div>
           </div>
-          <div style="text-align:right; flex-shrink:0;">
+
+          <div style="text-align:right; flex-shrink:0; white-space:nowrap;">
             <div style="font-size:16px; font-weight:800; color:#2563eb;">${fmtWon(s.totalAmount)}</div>
             <button type="button" class="btn btn-outline btn-sm" style="margin-top:4px; padding:2px 7px; font-size:11px;" onclick="toggleSettleEdit('${esc(s.id)}')">${isEditing ? '수정 완료' : '✏️ 단가수정'}</button>
           </div>
