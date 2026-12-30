@@ -275,6 +275,11 @@
     margin-top: 10px; padding: 8px 10px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px;
   }
 
+  .settle-adj-card { background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .settle-adj-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .settle-adj-row input[type="text"] { flex: 1; min-width: 110px; padding: 6px 8px; font-size: 12px; }
+  .settle-adj-row input[type="number"] { width: 112px; padding: 6px 8px; font-size: 12px; font-weight: 700; text-align: right; }
+
   .carry-box {
     margin-top: 8px; padding: 8px 10px; border-radius: 8px;
     background: #eff6ff; border: 1px solid #bfdbfe;
@@ -633,8 +638,14 @@
           <button class="btn btn-outline btn-sm" type="button" onclick="shiftSettleMonth(1)">▶</button>
         </div>
 
-        <div style="font-size:12px; color:var(--muted);">
-          강사를 누르면 <b>[⚙️ 설정]</b>의 정산기준일·비율·3.3% 공제 여부에 맞춰 강사료가 자동 산출됩니다.
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+          <div style="font-size:12px; color:var(--muted);">
+
+            강사를 누르면 <b>[⚙️ 설정]</b>의 정산유형·비율·고정급·시급·3.3%에 맞춰 자동 산출됩니다.
+          </div>
+
+          <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px; font-size:11px; color:#1d4ed8; border-color:#bfdbfe;" onclick="sendWithholdingEmailUI()">📧 세무사 원천징수 메일</button>
         </div>
         <div id="settle-teacher-chips" class="teacher-chips"></div>
         <div id="settle-retired-wrap"></div>
@@ -826,6 +837,36 @@
         <label class="tax-toggle-label" style="border:1px solid #cbd5e1; border-radius:8px; padding:10px 10px; background:#f8fafc;">
           <input id="ms-apply-tax" type="checkbox"> 3.3% 원천징수 공제
         </label>
+      </div>
+
+      <label>정산유형</label>
+      <select id="ms-settle-type">
+        <option value="">자동(말일=수납 / 숫자=수업)</option>
+        <option value="수업형">수업형 (출석부)</option>
+        <option value="말일수납">말일수납 (노션 수강료)</option>
+        <option value="고정급">고정급 (실장 등)</option>
+      </select>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+        <div>
+          <label style="margin-top:0;">월 고정급 (원)</label>
+          <input id="ms-fixed-salary" type="number" placeholder="예: 2700000">
+        </div>
+        <div>
+          <label style="margin-top:0;">토요 사무시급 (원)</label>
+          <input id="ms-sat-hourly" type="number" placeholder="예: 10030">
+        </div>
+      </div>
+      <label>강사 정산 구글시트 URL (선택)</label>
+      <input id="ms-sheet-url" type="text" placeholder="강사정산_엑셀일괄변환 실행 시 자동 연결">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+        <div>
+          <label style="margin-top:0;">주민번호 (원천징수용)</label>
+          <input id="ms-rrn" type="text" placeholder="예: 991102-1164545">
+        </div>
+        <div>
+          <label style="margin-top:0;">주소 (원천징수용)</label>
+          <input id="ms-address" type="text" placeholder="예: 경기도 용인시...">
+        </div>
       </div>
     </div>
     <label>비고 / 담당 과목 (선택)</label>
@@ -5353,7 +5394,11 @@ function getTeacherSettleList() {
         settleDay,
         settleRate: rate,
         applyTax: Boolean(item.applyTax),
-        retired: isRetiredTeacherName(item.name)
+        retired: isRetiredTeacherName(item.name),
+        settleType: String(item.settleType || '').trim(),
+        fixedSalary: Number(item.fixedSalary) || 0,
+        satHourlyRate: Number(item.satHourlyRate) || 0,
+        sheetUrl: String(item.sheetUrl || '').trim()
       });
     });
 
@@ -5367,7 +5412,11 @@ function getTeacherSettleList() {
         settleDay: '',
         settleRate: 50,
         applyTax: false,
-        retired: isRetiredTeacherName(t)
+        retired: isRetiredTeacherName(t),
+        settleType: '',
+        fixedSalary: 0,
+        satHourlyRate: 0,
+        sheetUrl: ''
       });
     }
   });
@@ -5424,7 +5473,10 @@ function initSettlementTab() {
 function renderSettleChipHtml(t, ym) {
   const isSel = ACTIVE_SETTLE_TEACHER === t.name;
   let badgeHtml = '';
-  if (t.settleDay === '말일') badgeHtml = `<span class="badge badge-green">말일·${t.settleRate}%</span>`;
+
+  if (t.settleType === '고정급') badgeHtml = `<span class="badge badge-purple">고정급</span>`;
+  else if (t.satHourlyRate > 0) badgeHtml = `<span class="badge badge-green">말일·시급</span>`;
+  else if (t.settleDay === '말일') badgeHtml = `<span class="badge badge-green">말일·${t.settleRate}%</span>`;
   else if (t.settleDay) badgeHtml = `<span class="badge badge-blue">${esc(t.settleDay)}일·${t.settleRate}%</span>`;
   else badgeHtml = `<span class="badge badge-gray">${t.settleRate}%</span>`;
 
@@ -5490,7 +5542,9 @@ function selectTeacherForSettlement(teacherName) {
   const teachers = getTeacherSettleList();
   const info = teachers.find(t => t.name === teacherName) || { name: teacherName, settleDay: '' };
   const ym = document.getElementById('settle-month').value || (STATE.today ? STATE.today.slice(0, 7) : '');
+
   const range = calcSettlePeriod(ym, info.settleDay);
+  if (info.settleType === '고정급') range.mode = 'tuition';
 
   ACTIVE_SETTLE_TEACHER = teacherName;
   document.getElementById('settle-teacher').value = teacherName;
@@ -5515,7 +5569,14 @@ function loadSettlement() {
     wrap.innerHTML = `<div class="card empty">${mode === 'tuition' ? '💳 노션 입출금내역 [수강료] 수납 강사료 집계 중...' : '📋 출석부 수업 횟수·강사료 집계 중...'}</div>`;
     gasRun()
       .withSuccessHandler(res => {
+
         LAST_SETTLE_DATA = res;
+        res.adjustments = Array.isArray(res.adjustments) ? res.adjustments : [];
+        const tNameStr = String(res.teacher || teacher || '');
+
+        if ((tNameStr.includes('김형원') || tNameStr.includes('최정윤') || tNameStr.includes('최현빈')) && res.adjustments.length === 0) {
+          res.adjustments.push({ label: '현금 제외', amount: 0 });
+        }
         SETTLE_EDIT_SIDS = new Set();
         recalcSettlementTotals();
         renderSettlementResult(LAST_SETTLE_DATA);
@@ -5574,9 +5635,137 @@ function recalcSettlementTotals() {
     });
   }
 
-  r.grossAmount = gross;
-  r.taxAmount = r.applyTax ? Math.round(gross * 0.033) : 0;
-  r.netAmount = gross - r.taxAmount;
+
+  const baseGross = gross;
+  let fixedTotal = 0;
+  if (Array.isArray(r.fixedItems)) {
+    r.fixedItems.forEach(it => { fixedTotal += Math.round(Number(it.amount) || 0); });
+  }
+  let hourlyTotal = 0;
+  if (r.hourlyInfo) {
+    const hRate = Math.max(0, Math.round(Number(r.hourlyInfo.rate) || 0));
+    const hHours = Math.max(0, Number(r.hourlyInfo.hours) || 0);
+    r.hourlyInfo.rate = hRate;
+    r.hourlyInfo.hours = hHours;
+    hourlyTotal = Math.round(hRate * hHours);
+    r.hourlyInfo.amount = hourlyTotal;
+  }
+  let adjTotal = 0;
+  if (Array.isArray(r.adjustments)) {
+    r.adjustments.forEach(adj => { adjTotal += Math.round(Number(adj.amount) || 0); });
+  }
+  r.baseGrossAmount = baseGross;
+  r.fixedTotal = fixedTotal;
+  r.hourlyTotal = hourlyTotal;
+  r.adjustmentTotal = adjTotal;
+  const taxable = Math.max(0, Math.round(baseGross + fixedTotal + hourlyTotal + adjTotal));
+  r.grossAmount = taxable;
+
+  r.netAmount = r.applyTax ? Math.ceil(taxable * 0.967) : Math.ceil(taxable);
+  r.taxAmount = r.applyTax ? (taxable - r.netAmount) : 0;
+}
+
+
+function addSettleAdjustment(label) {
+  if (!LAST_SETTLE_DATA) return;
+  if (!Array.isArray(LAST_SETTLE_DATA.adjustments)) LAST_SETTLE_DATA.adjustments = [];
+  LAST_SETTLE_DATA.adjustments.push({ label: String(label || '').trim(), amount: 0 });
+  recalcSettlementTotals();
+  renderSettlementResult(LAST_SETTLE_DATA);
+}
+
+function updateSettleAdjustment(idx, field, val) {
+  if (!LAST_SETTLE_DATA || !Array.isArray(LAST_SETTLE_DATA.adjustments) || !LAST_SETTLE_DATA.adjustments[idx]) return;
+  if (field === 'amount') {
+    const num = Math.round(Number(String(val || '').replace(/,/g, '')) || 0);
+    LAST_SETTLE_DATA.adjustments[idx].amount = num;
+  } else {
+    LAST_SETTLE_DATA.adjustments[idx].label = String(val || '');
+  }
+  recalcSettlementTotals();
+  renderSettlementResult(LAST_SETTLE_DATA);
+}
+
+function removeSettleAdjustment(idx) {
+  if (!LAST_SETTLE_DATA || !Array.isArray(LAST_SETTLE_DATA.adjustments)) return;
+  LAST_SETTLE_DATA.adjustments.splice(idx, 1);
+  recalcSettlementTotals();
+  renderSettlementResult(LAST_SETTLE_DATA);
+}
+
+function updateSettleHourly(field, val) {
+  if (!LAST_SETTLE_DATA) return;
+  if (!LAST_SETTLE_DATA.hourlyInfo) LAST_SETTLE_DATA.hourlyInfo = { rate: 0, hours: 0, amount: 0 };
+  if (field === 'rate') {
+    LAST_SETTLE_DATA.hourlyInfo.rate = Math.max(0, Math.round(Number(String(val || '').replace(/,/g, '')) || 0));
+  } else if (field === 'hours') {
+    LAST_SETTLE_DATA.hourlyInfo.hours = Math.max(0, Number(val) || 0);
+  }
+  recalcSettlementTotals();
+  renderSettlementResult(LAST_SETTLE_DATA);
+}
+
+function submitConfirmSettlement() {
+  if (!LAST_SETTLE_DATA) return toast('먼저 정산 내역을 조회해 주세요.');
+  const r = LAST_SETTLE_DATA;
+  if (!r.teacher || r.teacher === 'ALL' || r.teacher === '전체 강사') {
+    return toast('개별 강사를 선택한 후 정산 확정을 진행해 주세요.');
+  }
+  const ym = (document.getElementById('settle-month') && document.getElementById('settle-month').value) || (r.endDate ? r.endDate.slice(0, 7) : '');
+  const confirmMsg =
+    `[${r.teacher} 강사님 · ${ym || (r.startDate + ' ~ ' + r.endDate)}] 정산을 확정할까요?\n\n` +
+    `• 세전 강사료: ${fmtWon(r.grossAmount)}\n` +
+    `• 원천징수(3.3%): ${r.taxAmount > 0 ? '-' + fmtWon(r.taxAmount) : '0원'}\n` +
+    `• 실지급액: ${fmtWon(r.netAmount)}`;
+  if (!confirm(confirmMsg)) return;
+
+
+  const settledPageIds = [];
+  (r.students || []).forEach(s => {
+    (s.logs || []).forEach(l => {
+      if (l && l.pageId) settledPageIds.push(l.pageId);
+    });
+  });
+  const payload = Object.assign({}, r, { ym, taxableAmount: r.grossAmount, settledPageIds });
+  runAfterQueue(() => {
+    showLoad(true, `[${r.teacher}] 정산 확정 및 시트 기록 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        if (res && res.settlement) {
+          LAST_SETTLE_DATA = res.settlement;
+          recalcSettlementTotals();
+          renderSettlementResult(LAST_SETTLE_DATA);
+        } else if (LAST_SETTLE_DATA) {
+          LAST_SETTLE_DATA.confirmed = true;
+          renderSettlementResult(LAST_SETTLE_DATA);
+        }
+
+        alert((res && res.message) || `[${r.teacher}] 정산 확정이 완료되었습니다!`);
+        toast('정산 확정 완료!');
+      })
+      .withFailureHandler(err => { showLoad(false); alert('정산 확정 오류:\n' + (err.message || err)); })
+      .confirmTeacherSettlement(AUTH, payload);
+  });
+}
+
+function sendWithholdingEmailUI() {
+  const ymEl = document.getElementById('settle-month');
+  const ym = (ymEl && ymEl.value) || (STATE && STATE.today ? STATE.today.slice(0, 7) : '');
+  if (!ym) return toast('정산 월을 선택해 주세요.');
+
+  if (!confirm(`[${ym}] 원천징수 현황 엑셀(.xlsx)을 태원세무사(taewontax4@naver.com)로 지금 발송할까요?`)) return;
+  runAfterQueue(() => {
+    showLoad(true, `[${ym}] 원천징수 메일 발송 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+
+        alert((res && res.message) || `[${ym}] 원천징수 메일이 발송되었습니다!`);
+      })
+      .withFailureHandler(err => { showLoad(false); alert('원천징수 메일 발송 오류:\n' + (err.message || err)); })
+      .sendWithholdingTaxEmailNow(AUTH, ym);
+  });
 }
 
 function toggleSettleTax(checked) {
@@ -5698,7 +5887,8 @@ function renderSettlementResult(res) {
   if (!res) { wrap.innerHTML = ''; return; }
 
   const rateTxt = `${res.settleRate || (res.mode === 'tuition' ? 60 : 50)}%`;
-  const taxBoxSub = res.applyTax ? '3.3% 공제 (1원 반올림)' : '원천징수 미적용';
+
+  const taxBoxSub = res.applyTax ? '3.3% 공제 (1원 올림)' : '원천징수 미적용';
 
   const paySummaryHtml = `
     <div class="pay-summary-grid">
@@ -5723,6 +5913,65 @@ function renderSettlementResult(res) {
       <span class="badge ${res.applyTax ? 'badge-red' : 'badge-gray'}">${res.applyTax ? '공제 O' : '공제 X'}</span>
     </div>`;
 
+
+  const canConfirm = res.teacher && res.teacher !== 'ALL' && res.teacher !== '전체 강사';
+  const confirmBtnHtml = canConfirm
+    ? `<button class="btn btn-primary btn-sm" style="flex:1;" type="button" onclick="submitConfirmSettlement()">✅ 정산 확정 &amp; 시트·원천징수 저장</button>`
+    : '';
+  const actionBtnsRow = `
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <button class="btn btn-outline btn-sm" style="flex:1;" type="button" onclick="copySettlementText()">📋 정산서 복사</button>
+      ${confirmBtnHtml}
+    </div>`;
+
+  let extraItemsHtml = '';
+  const fixedItems = Array.isArray(res.fixedItems) ? res.fixedItems : [];
+  if (fixedItems.length > 0) {
+    const fRows = fixedItems.map(it => `
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:3px 0;">
+        <span>• ${esc(it.label || '고정급')}</span>
+        <b style="color:#6d28d9;">${fmtWon(it.amount)}</b>
+      </div>`).join('');
+    extraItemsHtml += `<div class="card" style="background:#f5f3ff; border-color:#ddd6fe;"><div style="font-weight:800; font-size:13px; color:#5b21b6; margin-bottom:4px;">💼 고정급 내역</div>${fRows}</div>`;
+  }
+  if (res.hourlyInfo) {
+    const h = res.hourlyInfo;
+    extraItemsHtml += `
+      <div class="card" style="background:#ecfeff; border-color:#a5f3fc;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-weight:800; font-size:13px; color:#0e7490;">⏱️ 토요 사무시급 (${esc(h.label || '시급 정산')})</span>
+          <b style="font-size:14px; color:#0e7490;">${fmtWon(h.amount)}</b>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px;">
+          <span>시간</span>
+          <input type="number" step="0.5" class="pay-input" style="width:72px;" value="${h.hours || 0}" onchange="updateSettleHourly('hours', this.value)">
+          <span>시간 × 시급</span>
+          <input type="number" step="1000" class="pay-input" style="width:92px;" value="${h.rate || 0}" onchange="updateSettleHourly('rate', this.value)">
+          <span>원</span>
+        </div>
+      </div>`;
+  }
+  const adjList = Array.isArray(res.adjustments) ? res.adjustments : [];
+  const adjRowsHtml = adjList.map((adj, aIdx) => `
+    <div style="display:flex; align-items:center; gap:4px; margin-top:6px;">
+      <input type="text" class="pay-input" style="flex:1; text-align:left;" placeholder="항목명 (예: 현금 제외)" value="${esc(adj.label || '')}" onchange="updateSettleAdjustment(${aIdx}, 'label', this.value)">
+      <input type="number" step="1000" class="pay-input" style="width:105px;" placeholder="금액(-/+)" value="${adj.amount || 0}" onchange="updateSettleAdjustment(${aIdx}, 'amount', this.value)">
+      <button type="button" class="btn-x" title="삭제" onclick="removeSettleAdjustment(${aIdx})">✕</button>
+    </div>`).join('');
+  extraItemsHtml += `
+    <div class="card settle-adj-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+        <span style="font-weight:800; font-size:13px;">➕➖ 세전 가감 항목 ${res.adjustmentTotal ? '(' + (res.adjustmentTotal > 0 ? '+' : '') + fmtWon(res.adjustmentTotal) + ')' : ''}</span>
+        <div style="display:flex; gap:4px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="addSettleAdjustment('현금 제외')">현금 제외</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="addSettleAdjustment('올스테이지 제외')">올스테이지 제외</button>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="addSettleAdjustment('사무실 추가근무')">사무실 추가근무</button>
+          <button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:2px 7px; font-size:11px;" onclick="addSettleAdjustment('')">+ 항목 추가</button>
+        </div>
+      </div>
+      ${adjRowsHtml || '<div class="stu-meta" style="margin-top:4px;">차감(-) 또는 추가 지급(+)할 세전 항목이 있으면 위 버튼으로 추가하세요.</div>'}
+    </div>`;
+
   if (res.mode === 'tuition') {
     let html = `
       <div class="card" style="background:#f0fdf4; border-color:#bbf7d0;">
@@ -5735,8 +5984,10 @@ function renderSettlementResult(res) {
           <div class="summary-box" style="background:#fff;"><div class="s-lbl">수납 학생 수</div><div class="s-val">${res.studentCount}명</div></div>
         </div>
         ${paySummaryHtml}
-        <button class="btn btn-outline btn-sm" style="width:100%;" type="button" onclick="copySettlementText()">📋 정산서(강사료 포함) 복사</button>
-      </div>`;
+
+        ${actionBtnsRow}
+
+      </div>${extraItemsHtml}`;
 
 
     const anomalyLines = [];
@@ -5746,10 +5997,18 @@ function renderSettlementResult(res) {
         if (l.refundHold) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 이월 환불·취소 감지 → 0원 보류`);
         else if (l.sameMonthRefundWarn) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 당월 환불·취소 확인 (${esc(l.sameMonthRefundInfo || '')})`);
         else if (l.withdrawnWarn) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 퇴원생 이월 건 확인 필요`);
+
         if (l.teacherChangeWarn) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 강사 변경 감지 (${esc(l.teacherChangeInfo || '')}) — 귀속 강사 확인`);
+        if (l.isCarryoverUnsettled) anomalyLines.push(`• <b>${esc(s.name)}</b> (${esc(dtShort)}): 🔄 전월 마감후 미정산 자동 이월`);
       });
     });
     const reassignedList = Array.isArray(res.reassignedLogs) ? res.reassignedLogs : [];
+
+    const missingPrevList = Array.isArray(res.missingFromPrevMonth) ? res.missingFromPrevMonth : [];
+    if (missingPrevList.length > 0) {
+      const namesTxt = missingPrevList.map(m => typeof m === 'string' ? m : (m.studentName || m.name || '')).filter(Boolean).join(', ');
+      anomalyLines.push(`• ⚠️ 전월 정산 대비 당월 0원 재원생 (${missingPrevList.length}명): <b>${esc(namesTxt)}</b>`);
+    }
     if (reassignedList.length > 0) {
       anomalyLines.push(`• 타 강사 배정된 강사변경·조정 내역 <b>${reassignedList.length}건</b> (하단 확인)`);
     }
@@ -5792,6 +6051,10 @@ function renderSettlementResult(res) {
         const overrideTag = l.isOverridden
           ? `<span class="badge badge-blue" style="font-size:10px; padding:1px 6px;">👤 귀속지정</span>`
           : '';
+
+        const carryoverTag = l.isCarryoverUnsettled
+          ? `<span class="badge badge-purple" style="font-size:10px; padding:1px 6px;">🔄 전월 마감후 이월</span>`
+          : '';
         const prepayTag = (l.prepayTotal > 1)
           ? `<span class="badge badge-blue" style="font-size:10px; padding:1px 6px;">${l.prepayTotal}개월 선납 ${l.prepayIndex}/${l.prepayTotal}</span>`
           : '';
@@ -5811,7 +6074,9 @@ function renderSettlementResult(res) {
           <div class="pay-edit-row">
             <div style="min-width:0; flex:1;">
 
-              <div><b>${dateLabel}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${diffPayTag} ${prepayTag} ${teacherChgTag} ${overrideTag} ${statusWarnTag} ${diffHint}</div>
+
+              <div><b>${dateLabel}</b> · ${esc(l.category || '수강료')}${l.memo ? ' · ' + esc(l.memo) : ''} ${diffPayTag} ${carryoverTag} ${prepayTag} ${teacherChgTag} ${overrideTag} ${statusWarnTag} ${diffHint}</div>
+              ${l.pageTitle ? `<div class="stu-meta" style="margin-top:2px; color:#475569;">📄 ${esc(l.pageTitle)}</div>` : ''}
             </div>
             <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
               <span style="color:var(--muted); font-size:11px;">기준</span>
@@ -5880,8 +6145,19 @@ function renderSettlementResult(res) {
         <div class="summary-box" style="background:#fff;"><div class="s-lbl">당일결석 / 보강</div><div class="s-val" style="font-size:15px; margin-top:6px;">${res.totalSameDayAbs}회 / ${res.totalMakeupAbs}건</div></div>
       </div>
       ${paySummaryHtml}
-      <button class="btn btn-outline btn-sm" style="width:100%;" type="button" onclick="copySettlementText()">📋 카톡 정산서(강사료 포함) 복사</button>
+
+      ${actionBtnsRow}
+
+    </div>${extraItemsHtml}`;
+
+  const missingPrevLessonList = Array.isArray(res.missingFromPrevMonth) ? res.missingFromPrevMonth : [];
+  if (missingPrevLessonList.length > 0) {
+    const namesTxt = missingPrevLessonList.map(m => typeof m === 'string' ? m : (m.studentName || m.name || '')).filter(Boolean).join(', ');
+    html += `<div class="card" style="background:#fff7ed; border-color:#fdba74;">
+      <div style="font-weight:800; font-size:13px; color:#c2410c; margin-bottom:4px;">⚠️ 전월 정산 대비 당월 0원 재원생 (${missingPrevLessonList.length}명)</div>
+      <div style="font-size:12px; color:#9a3412; line-height:1.55;"><b>${esc(namesTxt)}</b></div>
     </div>`;
+  }
 
   if (!res.students || !res.students.length) {
     wrap.innerHTML = html + '<div class="card empty">해당 기간에 출석 기록이 없습니다.</div>';
@@ -5996,6 +6272,22 @@ function copySettlementText() {
     });
   }
 
+
+  if (Array.isArray(r.fixedItems) && r.fixedItems.length > 0) {
+    r.fixedItems.forEach(it => {
+      lines.push(`• ${it.label || '고정급'}: ${fmtWon(it.amount)}`);
+    });
+  }
+  if (r.hourlyInfo && (r.hourlyInfo.amount > 0 || r.hourlyInfo.hours > 0)) {
+    lines.push(`• ${r.hourlyInfo.label || '토요 사무시급'} (${r.hourlyInfo.hours}시간 × ${fmtWon(r.hourlyInfo.rate)}): ${fmtWon(r.hourlyInfo.amount)}`);
+  }
+  if (Array.isArray(r.adjustments)) {
+    r.adjustments.forEach(adj => {
+      if (adj.amount !== 0 || adj.label) {
+        lines.push(`• [조정] ${adj.label || '가감 항목'}: ${adj.amount > 0 ? '+' : ''}${fmtWon(adj.amount)}`);
+      }
+    });
+  }
   lines.push('------------------------');
   lines.push(`세전 강사료: ${fmtWon(r.grossAmount)}`);
   if (r.applyTax) {
@@ -6121,9 +6413,20 @@ function renderStaffList() {
     if (!isAdminRow) {
       const rate = Number(item.settleRate) > 0 ? Number(item.settleRate) : getDefaultSettleRate(item.settleDay);
       const taxTag = item.applyTax ? ' · 3.3%' : '';
-      if (item.settleDay === '말일') settleBadge = `<span class="badge badge-green">말일(수납) · ${rate}%${taxTag}</span>`;
-      else if (item.settleDay) settleBadge = `<span class="badge badge-blue">${esc(item.settleDay)}일(수업) · ${rate}%${taxTag}</span>`;
-      else settleBadge = `<span class="badge badge-gray">미설정 · ${rate}%${taxTag}</span>`;
+
+      const stType = String(item.settleType || '').trim();
+      const fixedSal = Number(item.fixedSalary) || 0;
+      const satRate = Number(item.satHourlyRate) || 0;
+      const satTag = satRate > 0 ? ' · 토요시급' : '';
+      if (stType === '고정급') settleBadge = `<span class="badge badge-purple">고정급 · 월 ${fmtWon(fixedSal)}${taxTag}</span>`;
+      else if (item.settleDay === '말일') settleBadge = `<span class="badge badge-green">말일(수납) · ${rate}%${satTag}${taxTag}</span>`;
+
+      else if (item.settleDay) settleBadge = `<span class="badge badge-blue">${esc(item.settleDay)}일(수업) · ${rate}%${satTag}${taxTag}</span>`;
+
+      else settleBadge = `<span class="badge badge-gray">미설정 · ${rate}%${satTag}${taxTag}</span>`;
+      if (String(item.sheetUrl || '').trim()) {
+        settleBadge += ` <span class="badge badge-blue">📄 시트연결됨</span>`;
+      }
     }
 
     return `
@@ -6178,7 +6481,14 @@ function openAddStaffModal() {
   document.getElementById('ms-pin').value = '';
   document.getElementById('ms-settle-day').value = '';
   document.getElementById('ms-settle-rate').value = '50';
+
   document.getElementById('ms-apply-tax').checked = false;
+  if (document.getElementById('ms-settle-type')) document.getElementById('ms-settle-type').value = '';
+  if (document.getElementById('ms-fixed-salary')) document.getElementById('ms-fixed-salary').value = '';
+  if (document.getElementById('ms-sat-hourly')) document.getElementById('ms-sat-hourly').value = '';
+  if (document.getElementById('ms-sheet-url')) document.getElementById('ms-sheet-url').value = '';
+  if (document.getElementById('ms-rrn')) document.getElementById('ms-rrn').value = '';
+  if (document.getElementById('ms-address')) document.getElementById('ms-address').value = '';
   document.getElementById('ms-memo').value = '';
   toggleStaffSettleField();
   document.getElementById('modal-staff').classList.add('open');
@@ -6194,7 +6504,14 @@ function openEditStaffModal(rowNum) {
   document.getElementById('ms-pin').value = item.pin || '';
   document.getElementById('ms-settle-day').value = item.settleDay || '';
   document.getElementById('ms-settle-rate').value = item.settleRate || getDefaultSettleRate(item.settleDay);
+
   document.getElementById('ms-apply-tax').checked = Boolean(item.applyTax);
+  if (document.getElementById('ms-settle-type')) document.getElementById('ms-settle-type').value = item.settleType || '';
+  if (document.getElementById('ms-fixed-salary')) document.getElementById('ms-fixed-salary').value = item.fixedSalary || '';
+  if (document.getElementById('ms-sat-hourly')) document.getElementById('ms-sat-hourly').value = item.satHourlyRate || '';
+  if (document.getElementById('ms-sheet-url')) document.getElementById('ms-sheet-url').value = item.sheetUrl || '';
+  if (document.getElementById('ms-rrn')) document.getElementById('ms-rrn').value = item.rrn || '';
+  if (document.getElementById('ms-address')) document.getElementById('ms-address').value = item.address || '';
   document.getElementById('ms-memo').value = item.memo || '';
   toggleStaffSettleField();
   document.getElementById('modal-staff').classList.add('open');
@@ -6208,6 +6525,13 @@ function submitStaff() {
   const settleDay = roleType === '강사' ? document.getElementById('ms-settle-day').value.trim() : '';
   const settleRate = roleType === '강사' ? document.getElementById('ms-settle-rate').value.trim() : '';
   const applyTax = roleType === '강사' ? document.getElementById('ms-apply-tax').checked : false;
+
+  const settleType = (roleType === '강사' && document.getElementById('ms-settle-type')) ? document.getElementById('ms-settle-type').value.trim() : '';
+  const fixedSalary = (roleType === '강사' && document.getElementById('ms-fixed-salary')) ? document.getElementById('ms-fixed-salary').value.trim() : '';
+  const satHourlyRate = (roleType === '강사' && document.getElementById('ms-sat-hourly')) ? document.getElementById('ms-sat-hourly').value.trim() : '';
+  const sheetUrl = (roleType === '강사' && document.getElementById('ms-sheet-url')) ? document.getElementById('ms-sheet-url').value.trim() : '';
+  const rrn = (roleType === '강사' && document.getElementById('ms-rrn')) ? document.getElementById('ms-rrn').value.trim() : '';
+  const address = (roleType === '강사' && document.getElementById('ms-address')) ? document.getElementById('ms-address').value.trim() : '';
   const memo = document.getElementById('ms-memo').value.trim();
 
   if (!name) return toast('이름을 입력해 주세요.');
@@ -6230,7 +6554,8 @@ function submitStaff() {
         renderApp();
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
-      .saveStaff(AUTH, { row, roleType, name, pin, memo, settleDay, settleRate, applyTax }, STATE.targetDate);
+
+      .saveStaff(AUTH, { row, roleType, name, pin, memo, settleDay, settleRate, applyTax, settleType, fixedSalary, satHourlyRate, sheetUrl, rrn, address }, STATE.targetDate);
   });
 }
 
