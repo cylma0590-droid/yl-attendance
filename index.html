@@ -1007,6 +1007,8 @@ let CHARGE_DISMISS_ALERT_ID = '';
 let ACTIVE_SETTLE_TEACHER = '';
 let LAST_SETTLE_DATA = null;
 let SETTLE_EDIT_SIDS = new Set();
+
+let SETTLE_DIRTY = false;
 let LAST_NOTION_SYNC_HTML = '';
 let LAST_SERVER_SYNC_MS = 0;
 let LAST_SERVER_SYNC_TIME = '';
@@ -1907,6 +1909,14 @@ function mergePartialIntoState(targetState, res) {
     if (Array.isArray(res.settledSummaries)) {
       targetState.settledSummaries = res.settledSummaries;
     }
+
+    if (Array.isArray(res.settledDrafts)) {
+      targetState.settledDrafts = res.settledDrafts;
+    }
+  } else if (res.kind === 'settledDrafts') {
+    if (Array.isArray(res.settledDrafts)) {
+      targetState.settledDrafts = res.settledDrafts;
+    }
   }
 }
 
@@ -2330,6 +2340,8 @@ function doLogout() {
     ACTIVE_SETTLE_TEACHER = '';
     LAST_SETTLE_DATA = null;
     SETTLE_EDIT_SIDS = new Set();
+
+    SETTLE_DIRTY = false;
     LAST_NOTION_SYNC_HTML = '';
 
     MABS_TARGET_DATE = '';
@@ -5474,7 +5486,15 @@ function renderSettleChipHtml(t, ym) {
   const confirmedRec = (STATE && Array.isArray(STATE.settledSummaries))
     ? STATE.settledSummaries.find(x => x.ym === ym && compactName(stripRetiredTeacher(x.teacher)) === compactName(stripRetiredTeacher(t.name)))
     : null;
-  const confirmedTag = confirmedRec ? ' <span class="badge badge-green" style="font-size:10px; padding:1px 5px;">✓ 확정</span>' : '';
+
+  const draftRec = (STATE && Array.isArray(STATE.settledDrafts))
+    ? STATE.settledDrafts.find(x => x.ym === ym && compactName(stripRetiredTeacher(x.teacher)) === compactName(stripRetiredTeacher(t.name)))
+    : null;
+  const confirmedTag = confirmedRec
+    ? ' <span class="badge badge-green" style="font-size:10px; padding:1px 5px;">✓ 확정</span>'
+    : (draftRec && draftRec.status === '검토대기'
+        ? ' <span class="badge badge-orange" style="font-size:10px; padding:1px 5px;">📝 검토대기</span>'
+        : '');
   let badgeHtml = '';
 
   if (t.settleType === '고정급') badgeHtml = `<span class="badge badge-purple">고정급</span>`;
@@ -5486,7 +5506,10 @@ function renderSettleChipHtml(t, ym) {
   const taxTag = t.applyTax ? ' · 3.3%' : '';
   const range = ym ? calcSettlePeriod(ym, t.settleDay) : null;
 
-  const confirmedAmtHint = confirmedRec ? ` · 세전 ${fmtWon(confirmedRec.grossAmount)}` : '';
+
+  const confirmedAmtHint = confirmedRec
+    ? ` · 세전 ${fmtWon(confirmedRec.grossAmount)}`
+    : (draftRec && draftRec.status === '검토대기' ? ` · 임시 ${fmtWon(draftRec.grossAmount)}` : '');
   const periodHint = (range ? `${range.startDate.slice(5)} ~ ${range.endDate.slice(5)}${taxTag}` : taxTag) + confirmedAmtHint;
 
   return `
@@ -5586,9 +5609,40 @@ function renderConfirmedSettlementSummary() {
   if (!ym) { wrap.innerHTML = ''; return; }
 
   const [yStr, mStr] = ym.split('-');
+
   const allMonth = (Array.isArray(STATE.settledSummaries) ? STATE.settledSummaries : []).filter(x => x.ym === ym);
+  const confirmedNormSet = new Set(allMonth.map(x => compactName(stripRetiredTeacher(x.teacher))));
+  const pendingDrafts = (Array.isArray(STATE.settledDrafts) ? STATE.settledDrafts : []).filter(x =>
+    x.ym === ym &&
+    x.status === '검토대기' &&
+    !confirmedNormSet.has(compactName(stripRetiredTeacher(x.teacher)))
+  );
+
+  let pendingHtml = '';
+  if (pendingDrafts.length > 0) {
+    const pRows = pendingDrafts.map(d => `
+      <div class="hist-row" style="padding:6px 0;">
+        <div style="min-width:0;">
+          <div style="font-weight:700; font-size:13px;">
+            ${esc(d.teacher)} <span class="badge badge-orange" style="font-size:10px; padding:1px 5px;">검토대기</span>
+          </div>
+          <div class="stu-meta" style="margin-top:2px;">임시저장 ${esc((d.savedAt || '').slice(5, 16))} · 실지급 ${fmtWon(d.netAmount)}</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+          <span style="font-weight:800; font-size:13px; color:#9a3412;">세전 ${fmtWon(d.grossAmount)}</span>
+          <button type="button" class="btn btn-warn btn-sm" style="width:auto; padding:3px 9px; font-size:11px;" onclick="selectTeacherForSettlement('${esc(d.teacher)}')">열어보기</button>
+        </div>
+      </div>`).join('');
+    pendingHtml = `
+      <div class="card" style="background:#fffaf5; border-color:#fdba74; border-left:4px solid #ea580c;">
+        <div style="font-weight:800; font-size:14px; color:#c2410c; margin-bottom:4px;">📝 원장님 검토 대기 · 임시저장 (${pendingDrafts.length}명)</div>
+        <div class="stu-meta" style="margin-bottom:6px; color:#9a3412;">1차 계산이 저장되어 있습니다. <b>[열어보기]</b>를 눌러 현금 제외 입력 후 <b>[✅ 정산 완료 확정]</b>을 눌러주세요.</div>
+        ${pRows}
+      </div>`;
+  }
   if (!allMonth.length) {
-    wrap.innerHTML = `
+
+    wrap.innerHTML = pendingHtml + `
       <div class="card" style="background:#f8fafc; border-style:dashed; border-color:#cbd5e1; padding:10px 12px;">
         <div style="font-size:12px; color:var(--muted);">
           📋 <b>${esc(yStr)}년 ${Number(mStr)}월 정산 확정 요약</b> — 아직 확정된 강사가 없습니다. 강사 조회 후 <b>[✅ 정산 완료 확정]</b>을 누르면 원천징수 전 금액(세전)이 여기에 저장됩니다.
@@ -5641,7 +5695,8 @@ function renderConfirmedSettlementSummary() {
     bodyHtml += nonTaxList.map(renderRow).join('');
   }
 
-  wrap.innerHTML = `
+
+  wrap.innerHTML = pendingHtml + `
     <div class="card" style="background:#fff; border-color:#93c5fd; border-left:4px solid var(--primary);">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
         <div style="font-weight:800; font-size:14px; color:#1e3a8a;">📋 ${esc(yStr)}년 ${Number(mStr)}월 정산 확정 요약 (${allMonth.length}명)</div>
@@ -5669,6 +5724,12 @@ function onSettleMonthChanged() {
 }
 
 function selectTeacherForSettlement(teacherName) {
+
+  if (SETTLE_DIRTY && ACTIVE_SETTLE_TEACHER && ACTIVE_SETTLE_TEACHER !== teacherName) {
+    if (!confirm(`[${ACTIVE_SETTLE_TEACHER}] 수정한 내용이 아직 저장되지 않았습니다.\n임시저장하지 않고 [${teacherName}] 강사로 이동할까요?`)) {
+      return;
+    }
+  }
   const teachers = getTeacherSettleList();
   const info = teachers.find(t => t.name === teacherName) || { name: teacherName, settleDay: '' };
   const ym = document.getElementById('settle-month').value || (STATE.today ? STATE.today.slice(0, 7) : '');
@@ -5687,7 +5748,8 @@ function selectTeacherForSettlement(teacherName) {
   loadSettlement();
 }
 
-function loadSettlement() {
+
+function loadSettlement(forceFresh) {
   const teacher = document.getElementById('settle-teacher').value;
   const startDate = document.getElementById('settle-start').value;
   const endDate = document.getElementById('settle-end').value;
@@ -5705,17 +5767,23 @@ function loadSettlement() {
         res.adjustments = Array.isArray(res.adjustments) ? res.adjustments : [];
         const tNameStr = String(res.teacher || teacher || '');
 
-        if ((tNameStr.includes('김형원') || tNameStr.includes('최정윤') || tNameStr.includes('최현빈')) && res.adjustments.length === 0) {
+
+        if (!res.loadedFromSaved && (tNameStr.includes('김형원') || tNameStr.includes('최정윤') || tNameStr.includes('최현빈')) && res.adjustments.length === 0) {
           res.adjustments.push({ label: '현금 제외', amount: 0 });
         }
+
         SETTLE_EDIT_SIDS = new Set();
+        SETTLE_DIRTY = false;
         recalcSettlementTotals();
+
         renderSettlementResult(LAST_SETTLE_DATA);
+        if (forceFresh) toast('원본(노션·출석부) 최신 데이터로 새로 불러왔습니다.');
       })
       .withFailureHandler(err => {
         wrap.innerHTML = `<div class="card empty" style="color:#dc2626;">오류: ${esc(err.message || err)}</div>`;
       })
-      .getTeacherSettlement(AUTH, teacher, startDate, endDate, mode);
+
+      .getTeacherSettlement(AUTH, teacher, startDate, endDate, mode, Boolean(forceFresh));
   });
 }
 
@@ -5833,6 +5901,8 @@ function addSettleAdjustment(label) {
   if (!LAST_SETTLE_DATA) return;
   if (!Array.isArray(LAST_SETTLE_DATA.adjustments)) LAST_SETTLE_DATA.adjustments = [];
   LAST_SETTLE_DATA.adjustments.push({ label: String(label || '').trim(), amount: 0 });
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -5845,6 +5915,8 @@ function updateSettleAdjustment(idx, field, val) {
   } else {
     LAST_SETTLE_DATA.adjustments[idx].label = String(val || '');
   }
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -5852,6 +5924,8 @@ function updateSettleAdjustment(idx, field, val) {
 function removeSettleAdjustment(idx) {
   if (!LAST_SETTLE_DATA || !Array.isArray(LAST_SETTLE_DATA.adjustments)) return;
   LAST_SETTLE_DATA.adjustments.splice(idx, 1);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -5864,8 +5938,88 @@ function updateSettleHourly(field, val) {
   } else if (field === 'hours') {
     LAST_SETTLE_DATA.hourlyInfo.hours = Math.max(0, Number(val) || 0);
   }
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
+}
+
+
+function buildSettlementSavePayload_() {
+  const r = LAST_SETTLE_DATA;
+  const ym = (document.getElementById('settle-month') && document.getElementById('settle-month').value) || (r.endDate ? r.endDate.slice(0, 7) : '');
+  const settledPageIds = [];
+  (r.students || []).forEach(s => {
+    (s.logs || []).forEach(l => {
+      if (l && l.pageId) settledPageIds.push(l.pageId);
+    });
+  });
+  return Object.assign({}, r, { ym, taxableAmount: r.grossAmount, settledPageIds });
+}
+
+function submitSaveSettlementDraft() {
+  if (!LAST_SETTLE_DATA) return toast('먼저 정산 내역을 조회해 주세요.');
+  const r = LAST_SETTLE_DATA;
+  if (!r.teacher || r.teacher === 'ALL' || r.teacher === '전체 강사') {
+    return toast('개별 강사를 선택한 후 임시저장해 주세요.');
+  }
+  const payload = buildSettlementSavePayload_();
+  runAfterQueue(() => {
+    showLoad(true, `[${r.teacher}] 정산 임시저장 중...`);
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        if (res && Array.isArray(res.settledDrafts)) {
+          applyServerState({ partial: true, kind: 'settledDrafts', settledDrafts: res.settledDrafts });
+        }
+        if (LAST_SETTLE_DATA) {
+          LAST_SETTLE_DATA.loadedFromSaved = true;
+          LAST_SETTLE_DATA.draftStatus = (res && res.draftStatus) || '검토대기';
+          LAST_SETTLE_DATA.draftSavedAt = (res && res.draftSavedAt) || getLocalTimeKST();
+          LAST_SETTLE_DATA.confirmed = false;
+        }
+        SETTLE_DIRTY = false;
+        renderSettleTeacherChips();
+        renderConfirmedSettlementSummary();
+        renderSettlementResult(LAST_SETTLE_DATA);
+        toast((res && res.message) || `[${r.teacher}] 임시저장 완료 (검토대기)`);
+      })
+      .withFailureHandler(err => { showLoad(false); alert('임시저장 오류:\n' + (err.message || err)); })
+      .saveSettlementDraft(AUTH, payload);
+  });
+}
+
+function reloadFreshSettlement() {
+  if (!LAST_SETTLE_DATA) return;
+  if (LAST_SETTLE_DATA.loadedFromSaved || SETTLE_DIRTY) {
+    if (!confirm(`[${LAST_SETTLE_DATA.teacher}] 저장된 수정 내역 대신 노션·출석부 원본 데이터로 새로 불러올까요?\n(다시 임시저장 또는 확정하기 전까지는 기존 저장본이 유지됩니다.)`)) {
+      return;
+    }
+  }
+  loadSettlement(true);
+}
+
+function deleteCurrentSettlementDraft() {
+  if (!LAST_SETTLE_DATA) return;
+  const r = LAST_SETTLE_DATA;
+  const ym = (document.getElementById('settle-month') && document.getElementById('settle-month').value) || (r.endDate ? r.endDate.slice(0, 7) : '');
+  if (!ym || !r.teacher) return;
+  if (!confirm(`[${ym} · ${r.teacher}] 임시저장본을 삭제하고 원본 데이터로 돌아갈까요?`)) return;
+  runAfterQueue(() => {
+    showLoad(true, '임시저장 삭제 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        applyServerState(res);
+        SETTLE_DIRTY = false;
+        renderSettleTeacherChips();
+        renderConfirmedSettlementSummary();
+        toast(`[${r.teacher}] 임시저장 삭제 완료`);
+        loadSettlement(true);
+      })
+      .withFailureHandler(err => { showLoad(false); alert(err.message || err); })
+      .deleteSettlementDraft(AUTH, ym, r.teacher);
+  });
 }
 
 function submitConfirmSettlement() {
@@ -5883,29 +6037,35 @@ function submitConfirmSettlement() {
   if (!confirm(confirmMsg)) return;
 
 
-  const settledPageIds = [];
-  (r.students || []).forEach(s => {
-    (s.logs || []).forEach(l => {
-      if (l && l.pageId) settledPageIds.push(l.pageId);
-    });
-  });
-  const payload = Object.assign({}, r, { ym, taxableAmount: r.grossAmount, settledPageIds });
+
+  const payload = buildSettlementSavePayload_();
   runAfterQueue(() => {
     showLoad(true, `[${r.teacher}] 정산 확정 및 시트 기록 중...`);
     gasRun()
       .withSuccessHandler(res => {
         showLoad(false);
+
         if (res && res.settlement) {
           LAST_SETTLE_DATA = res.settlement;
           recalcSettlementTotals();
-          renderSettlementResult(LAST_SETTLE_DATA);
-        } else if (LAST_SETTLE_DATA) {
-          LAST_SETTLE_DATA.confirmed = true;
-          renderSettlementResult(LAST_SETTLE_DATA);
         }
+        if (LAST_SETTLE_DATA) {
+          LAST_SETTLE_DATA.loadedFromSaved = true;
+          LAST_SETTLE_DATA.draftStatus = '확정완료';
+          LAST_SETTLE_DATA.draftSavedAt = (res && res.draftSavedAt) || '';
+          LAST_SETTLE_DATA.confirmed = true;
+        }
+        SETTLE_DIRTY = false;
+        renderSettlementResult(LAST_SETTLE_DATA);
 
-        if (res && Array.isArray(res.settledSummaries)) {
-          applyServerState({ partial: true, kind: 'settledSummaries', settledSummaries: res.settledSummaries });
+
+        if (res && (Array.isArray(res.settledSummaries) || Array.isArray(res.settledDrafts))) {
+          applyServerState({
+            partial: true,
+            kind: 'settledSummaries',
+            settledSummaries: Array.isArray(res.settledSummaries) ? res.settledSummaries : STATE.settledSummaries,
+            settledDrafts: Array.isArray(res.settledDrafts) ? res.settledDrafts : STATE.settledDrafts
+          });
           renderSettleTeacherChips();
           renderConfirmedSettlementSummary();
         }
@@ -5921,6 +6081,8 @@ function submitConfirmSettlement() {
 function toggleSettleTax(checked) {
   if (!LAST_SETTLE_DATA) return;
   LAST_SETTLE_DATA.applyTax = Boolean(checked);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -5938,6 +6100,8 @@ function updateLessonLogUnitPrice(stuIdx, logIdx, rawVal) {
   const val = Math.max(0, Math.round(Number(String(rawVal || '').replace(/,/g, '')) || 0));
   log.unitPrice = val;
   log.edited = true;
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -5954,6 +6118,8 @@ function applyLessonStudentUnitPrice(stuIdx) {
       l.edited = true;
     }
   });
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
   toast(`[${stu.name}] 1회 단가 ${fmtWon(val)} 일괄 적용`);
@@ -5966,6 +6132,8 @@ function updateTuitionLogBase(stuIdx, logIdx, rawVal) {
   const val = Math.max(0, Math.round(Number(String(rawVal || '').replace(/,/g, '')) || 0));
   log.baseAmount = val;
   log.edited = (val !== log.paidAmount);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -5976,6 +6144,8 @@ function setTuitionLogBasePreset(stuIdx, logIdx, amountVal, label) {
   if (!log) return;
   log.baseAmount = Math.max(0, Math.round(Number(amountVal) || 0));
   log.edited = (log.baseAmount !== log.paidAmount);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
   toast(`${label} (${fmtWon(log.baseAmount)}) 반영`);
@@ -6015,6 +6185,8 @@ function addManualTuitionLog(stuIdx, presetAmount) {
     withdrawnWarn: false,
     isCarryoverUnsettled: false
   });
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
   toast(`[${s.name}] 수납 항목 추가 (${fmtWon(baseAmt)})`);
@@ -6025,6 +6197,8 @@ function removeManualTuitionLog(stuIdx, logIdx) {
   const s = LAST_SETTLE_DATA.students[stuIdx];
   if (!Array.isArray(s.logs) || !s.logs[logIdx]) return;
   s.logs.splice(logIdx, 1);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -6046,6 +6220,8 @@ function addManualLessonLog(stuIdx) {
     isManual: true
   });
   SETTLE_EDIT_SIDS.add(s.id);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
   toast(`[${s.name}] 수업 1회 직접 추가`);
@@ -6056,6 +6232,8 @@ function removeManualLessonLog(stuIdx, logIdx) {
   const s = LAST_SETTLE_DATA.students[stuIdx];
   if (!Array.isArray(s.logs) || !s.logs[logIdx]) return;
   s.logs.splice(logIdx, 1);
+
+  SETTLE_DIRTY = true;
   recalcSettlementTotals();
   renderSettlementResult(LAST_SETTLE_DATA);
 }
@@ -6104,7 +6282,8 @@ function applySettlementTeacherOverride_(pageId, teacherName, successMsg) {
       .withSuccessHandler(() => {
         showLoad(false);
         toast(successMsg);
-        loadSettlement();
+
+        loadSettlement(true);
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message || err); })
       .setSettlementTeacherOverride(AUTH, pageId, teacherName);
@@ -6144,15 +6323,46 @@ function renderSettlementResult(res) {
 
 
   const canConfirm = res.teacher && res.teacher !== 'ALL' && res.teacher !== '전체 강사';
-  const confirmBtnHtml = canConfirm
 
-    ? `<button class="btn btn-primary btn-sm" style="flex:1;" type="button" onclick="submitConfirmSettlement()">✅ 정산 완료 확정 (시트·웹앱 저장)</button>`
+  const draftBtnHtml = canConfirm
+    ? `<button class="btn ${SETTLE_DIRTY ? 'btn-warn' : 'btn-outline'} btn-sm" style="flex:1; ${SETTLE_DIRTY ? '' : 'color:#c2410c; border-color:#fdba74;'}" type="button" onclick="submitSaveSettlementDraft()">💾 임시저장${SETTLE_DIRTY ? '*' : ''}</button>`
+    : '';
+  const confirmBtnHtml = canConfirm
+    ? `<button class="btn btn-primary btn-sm" style="flex:1;" type="button" onclick="submitConfirmSettlement()">✅ 정산 완료 확정</button>`
     : '';
   const actionBtnsRow = `
     <div style="display:flex; gap:6px; flex-wrap:wrap;">
       <button class="btn btn-outline btn-sm" style="flex:1;" type="button" onclick="copySettlementText()">📋 정산서 복사</button>
+      ${draftBtnHtml}
       ${confirmBtnHtml}
     </div>`;
+
+  let savedBannerHtml = '';
+  if (canConfirm) {
+    const dirtyTag = SETTLE_DIRTY ? ' <span class="badge badge-red" style="font-size:10px; padding:1px 5px;">● 수정됨 (저장 필요)</span>' : '';
+    if (res.loadedFromSaved && res.draftStatus === '확정완료') {
+      savedBannerHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; color:#1e40af;">
+          <div>✅ <b>확정 저장본</b> (${esc((res.draftSavedAt || '').slice(5, 16))})${dirtyTag}</div>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px;" onclick="reloadFreshSettlement()">🔄 원본 새로 불러오기</button>
+        </div>`;
+    } else if (res.loadedFromSaved) {
+      savedBannerHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; background:#fff7ed; border:1px solid #fdba74; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; color:#9a3412;">
+          <div>📝 <b>임시저장본 (검토대기)</b> (${esc((res.draftSavedAt || '').slice(5, 16))})${dirtyTag}</div>
+          <div style="display:flex; gap:4px;">
+            <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px;" onclick="reloadFreshSettlement()">🔄 원본 새로 불러오기</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="deleteCurrentSettlementDraft()">임시삭제</button>
+          </div>
+        </div>`;
+    } else if (SETTLE_DIRTY) {
+      savedBannerHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; background:#fefce8; border:1px solid #fde047; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; color:#854d0e;">
+          <div>✏️ <b>수정 중 (미저장)</b> — 원장님 검토용으로 <b>[💾 임시저장]</b>을 눌러주세요.</div>
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px;" onclick="reloadFreshSettlement()">🔄 원본 초기화</button>
+        </div>`;
+    }
+  }
 
   let extraItemsHtml = '';
   const fixedItems = Array.isArray(res.fixedItems) ? res.fixedItems : [];
@@ -6213,7 +6423,8 @@ function renderSettlementResult(res) {
 
           <div class="summary-box" style="background:#fff;"><div class="s-lbl">수납 학생 수</div><div class="s-val">${res.studentCount}명</div>${res.unpaidActiveCount > 0 ? `<div style="font-size:11px; color:#b45309; margin-top:2px;">미수납 ${res.unpaidActiveCount}명 (0원)</div>` : ''}</div>
         </div>
-        ${paySummaryHtml}
+
+        ${savedBannerHtml}${paySummaryHtml}
 
         ${actionBtnsRow}
 
@@ -6411,7 +6622,8 @@ function renderSettlementResult(res) {
         <div class="summary-box" style="background:#fff;"><div class="s-lbl">수업 학생</div><div class="s-val">${res.studentCount}명</div></div>
         <div class="summary-box" style="background:#fff;"><div class="s-lbl">당일결석 / 보강</div><div class="s-val" style="font-size:15px; margin-top:6px;">${res.totalSameDayAbs}회 / ${res.totalMakeupAbs}건</div></div>
       </div>
-      ${paySummaryHtml}
+
+      ${savedBannerHtml}${paySummaryHtml}
 
       ${actionBtnsRow}
 
