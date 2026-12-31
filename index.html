@@ -476,6 +476,22 @@
   .payday-row:last-child { border-bottom: none; }
   .payday-row:active { background: #f8fafc; }
   .payday-amt { font-size: 14px; font-weight: 800; white-space: nowrap; }
+
+  .settle-card-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+  .settle-t-card {
+    border: 1px solid #cbd5e1; background: #fff; border-radius: 11px; padding: 11px 11px;
+    text-align: left; cursor: pointer; transition: 0.12s;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-height: 92px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .settle-t-card:active { transform: scale(0.99); background: #f8fafc; }
+  .settle-t-card.confirmed { border-color: #86efac; background: #f7fef9; }
+  .settle-t-card.sheet { border-color: #93c5fd; background: #f8fbff; }
+  .settle-t-card.draft { border-color: #fdba74; background: #fffaf5; }
+  .settle-t-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; }
+  .settle-t-card-name { font-size: 14px; font-weight: 800; color: var(--text); word-break: keep-all; }
+  .settle-t-card-sub { font-size: 11px; color: var(--muted); line-height: 1.35; }
+  .settle-t-card-amt { font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px; }
   .settle-detail-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
   .settle-detail-bar select { flex: 1; padding: 6px 8px; font-size: 13px; font-weight: 700; min-width: 0; }
   .sheet-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 10px; background: #fff; margin-top: 8px; }
@@ -4310,6 +4326,18 @@ function buildUnpaidMessageClient(stu, opts) {
     ].join('\n');
   }
 
+
+  if (kind === 'last_payteacher') {
+    return [
+      '안녕하세요 와이엘실용음악학원입니다.🎵',
+      `오늘은 ${name} 학생 ${subjPart}수업이 ${def}회차 되는 날입니다.`,
+      '재등록 부탁드립니다.😊',
+      THREE_MONTH_PROMO_CLIENT,
+      '',
+      '*다른 분 명의의 카드로 결제를 원하시면 카드 명의자분에게 결제 카톡을 공유해주시면 되고 와이페이로 결제를 원하시면 카카오페이에 와이페이 카드를 등록한 후에 결제선생 수납 방법에서 카카오페이를 선택한 후에 와이페이 카드로 결제하시면 됩니다.'
+    ].join('\n');
+  }
+
   if (kind === 'pre_round') {
     if (roundNum <= 1) {
       if (method === '결제선생') {
@@ -4641,7 +4669,6 @@ function renderAdminAlerts() {
       ? registerMsgBtn(`ov_post_${s.id}`, `${postRoundNum}회차 수업후`, buildUnpaidMessageClient(s, { kind: 'post_round', method: method, roundNum: postRoundNum }))
       : '';
     const pushBtn = renderNotionPushBtn(s, targetDt, autoRound);
-    const isMoreOpen = ALERT_MORE_OPEN.has('ov_' + s.id);
     const reserveHint = ((method === '현장' || !method) && trig && trig.date && trig.date > STATE.today)
       ? `<div class="stu-meta" style="color:#854d0e;">⏰ 예약 카톡 권장: <b>${esc(fmtMD(addDaysStr(trig.date, -1)))} 18:30</b> (${esc(fmtMD(trig.date))} 전날)</div>`
       : '';
@@ -4660,16 +4687,11 @@ function renderAdminAlerts() {
           <div class="badge-stack">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
         </div>
         <div class="row-actions" style="align-items:center;">
+
           ${primaryMsgBtn}
-          ${pushBtn || `<button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 수납</button>`}
-          <button type="button" class="btn-more" onclick="toggleAlertMore('ov_${esc(s.id)}')">${isMoreOpen ? '접기' : '···'}</button>
-        </div>
-        ${isMoreOpen ? `<div class="more-actions-row">
           ${postMsgBtn}
-          ${pushBtn ? `<button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 수납</button>` : ''}
-          <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
+          ${pushBtn}
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
-        </div>` : ''}
       </div>`;
   };
 
@@ -4683,9 +4705,11 @@ function renderAdminAlerts() {
       ? registerMsgBtn(`lc_unk_${s.id}`, '재등록 안내', buildUnpaidMessageClient(s, { kind: 'unknown_method', subKind: 'last' }))
       : (method === '현장'
           ? registerMsgBtn(`lc_${s.id}`, '막회차 전날', buildUnpaidMessageClient(s, { kind: 'last_onsite', method: '현장' }))
-          : (method === '결제선생' ? '' : registerMsgBtn(`lc_${s.id}`, '막회차 당일', buildUnpaidMessageClient(s, { kind: 'last_transfer', method: '입금' }))));
+
+          : (method === '결제선생'
+              ? registerMsgBtn(`lc_${s.id}`, '막회차 안내(결선)', buildUnpaidMessageClient(s, { kind: 'last_payteacher', method: '결제선생' }))
+              : registerMsgBtn(`lc_${s.id}`, '막회차 당일', buildUnpaidMessageClient(s, { kind: 'last_transfer', method: '입금' }))));
     const pushBtn = renderNotionPushBtn(s, firstSchedDate, autoRound);
-    const isMoreOpen = ALERT_MORE_OPEN.has('lc_' + s.id);
     const reserveHint = ((method === '현장' || !method) && trig && trig.date && trig.date > STATE.today)
       ? `<div class="stu-meta" style="color:#854d0e;">⏰ 예약 카톡 권장: <b>${esc(fmtMD(addDaysStr(trig.date, -1)))} 18:30</b> (${esc(fmtMD(trig.date))} 전날)</div>`
       : '';
@@ -4706,15 +4730,10 @@ function renderAdminAlerts() {
           <div class="badge-stack">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
         </div>
         <div class="row-actions" style="align-items:center;">
+
           ${lastMsgBtn}
-          ${pushBtn || `<button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 선납</button>`}
-          <button type="button" class="btn-more" onclick="toggleAlertMore('lc_${esc(s.id)}')">${isMoreOpen ? '접기' : '···'}</button>
-        </div>
-        ${isMoreOpen ? `<div class="more-actions-row">
-          ${pushBtn ? `<button class="btn btn-ok btn-sm" onclick="quickCharge('${esc(s.id)}', ${s.defaultCredits})">+${s.defaultCredits}회 선납</button>` : ''}
-          <button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">직접 충전</button>
+          ${pushBtn}
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
-        </div>` : ''}
       </div>`;
   };
 
@@ -4730,7 +4749,6 @@ function renderAdminAlerts() {
           ? registerMsgBtn(`exp_unk_${s.id}`, '재등록 안내', buildUnpaidMessageClient(s, { kind: 'unknown_method', subKind: 'expired' }))
           : registerMsgBtn(`exp_${s.id}`, '한달기간끝 안내', buildUnpaidMessageClient(s, { kind: 'expired', method: rawExpMethod })))
       : '';
-    const isMoreOpen = ALERT_MORE_OPEN.has('exp_' + s.id);
     const expBadge = isExpired
       ? `<span class="badge badge-purple">기간 만료 (${s.expiryDate.slice(5)}까지)</span>`
       : `<span class="badge badge-yellow">~${s.expiryDate.slice(5)} 마감 임박</span>`;
@@ -4755,13 +4773,9 @@ function renderAdminAlerts() {
           <div style="text-align:right;">${expBadge}</div>
         </div>
         <div class="row-actions" style="align-items:center;">
+
           ${mainBtns}
-          <button type="button" class="btn-more" onclick="toggleAlertMore('exp_${esc(s.id)}')">${isMoreOpen ? '접기' : '···'}</button>
-        </div>
-        ${isMoreOpen ? `<div class="more-actions-row">
-          ${s.status === '재원' ? `<button class="btn btn-outline btn-sm" onclick="openChargeModal('${esc(s.id)}')">회차 소멸/충전</button>` : ''}
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
-        </div>` : ''}
       </div>`;
   };
 
@@ -6156,7 +6170,8 @@ function renderSettleDetailNav_() {
   const sheetLinkBtn = (curInfo && curInfo.sheetUrl)
     ? `<a href="${esc(curInfo.sheetUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm" style="text-decoration:none; white-space:nowrap;">📄 시트</a>` : '';
   nav.innerHTML = `
-    <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="backToSettlementOverview()">← 월별 요약</button>
+
+    <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="backToSettlementOverview()">← 강사 목록</button>
     <select onchange="if(this.value) selectTeacherForSettlement(this.value)">${optsHtml}</select>
     ${sheetLinkBtn}`;
 }
@@ -6469,121 +6484,63 @@ function renderConfirmedSettlementSummary() {
     return Boolean(confirmedByNorm[n] || draftByNorm[n]);
   });
 
-  const groups = new Map();
-  displayTeachers.forEach(t => {
-
-    const dayKey = t.effectivePayDay || '미설정';
-    if (!groups.has(dayKey)) groups.set(dayKey, []);
-    groups.get(dayKey).push(t);
-  });
-
-  let grandConfirmedNet = 0;
-  let grandDraftNet = 0;
-  let grandConfirmedCnt = 0;
-  let grandDraftCnt = 0;
-
-  let groupsHtml = '';
-  groups.forEach((list, dayKey) => {
-    let dayConfirmedNet = 0;
-    let dayDraftNet = 0;
-
-    const rowsHtml = list.map(t => {
-      const n = compactName(stripRetiredTeacher(t.name));
-      const cRec = confirmedByNorm[n];
-      const dRec = !cRec ? draftByNorm[n] : null;
-      const rateTag = t.settleType === '고정급' ? '고정급' : `${t.settleRate}%`;
-      const taxHint = t.applyTax ? '·3.3%' : '';
 
 
-      const cutoffHint = (t.payDay && t.settleDay && t.payDay !== t.settleDay) ? `${t.settleDay === '말일' ? '말일' : t.settleDay + '일'}마감 · ` : '';
-      const isSheetMode = isSheetBasedMonthForTeacher(t.name, ym);
+  if (!displayTeachers.length) {
+    wrap.innerHTML = '<div class="card empty">등록된 강사가 없습니다. [⚙️ 설정]에서 강사를 추가해 주세요.</div>';
+    return;
+  }
 
-      if (cRec) {
-        const net = Math.round(Number(cRec.netAmount) || 0);
-        dayConfirmedNet += net; grandConfirmedNet += net; grandConfirmedCnt++;
-        return `
-          <div class="payday-row" onclick="selectTeacherForSettlement('${esc(t.name)}')">
-            <div style="min-width:0;">
+  const cardsHtml = displayTeachers.map(t => {
+    const n = compactName(stripRetiredTeacher(t.name));
+    const cRec = confirmedByNorm[n];
+    const dRec = !cRec ? draftByNorm[n] : null;
+    const ep = t.effectivePayDay || t.settleDay || '';
+    const dayTxt = ep ? (ep === '말일' ? '말일' : `${ep}일`) : '미설정';
+    const diffTag = (t.payDay && t.settleDay && t.payDay !== t.settleDay)
+      ? `(${t.settleDay === '말일' ? '말일' : t.settleDay + '일'}마감)`
+      : '';
+    const rateTag = t.settleType === '고정급' ? '고정급' : `${t.settleRate}%`;
+    const taxHint = t.applyTax ? '·3.3%' : '';
+    const isSheetMode = isSheetBasedMonthForTeacher(t.name, ym);
 
-              <div style="font-weight:700; font-size:14px;">${esc(t.name)} ${isSheetMode ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">📄 시트기준</span>' : '<span class="badge badge-green" style="font-size:10px; padding:1px 5px;">✓ 확정</span>'}</div>
+    let cardCls = '';
+    let statusBadgeHtml = '';
+    let amtHtml = '';
 
+    if (cRec) {
+      const net = Math.max(0, Math.round(Number(cRec.netAmount) || 0));
+      cardCls = isSheetMode ? 'sheet' : 'confirmed';
+      statusBadgeHtml = isSheetMode
+        ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">📄 시트</span>'
+        : '<span class="badge badge-green" style="font-size:10px; padding:1px 5px;">✓ 확정</span>';
+      amtHtml = `<div class="settle-t-card-amt" style="color:${net > 0 ? '#0f172a' : '#64748b'};">${fmtWon(net)}</div>`;
+    } else if (dRec) {
+      const net = Math.max(0, Math.round(Number(dRec.netAmount) || 0));
+      cardCls = 'draft';
+      statusBadgeHtml = '<span class="badge badge-orange" style="font-size:10px; padding:1px 5px;">📝 검토대기</span>';
+      amtHtml = `<div class="settle-t-card-amt" style="color:#c2410c;">${fmtWon(net)}</div>`;
+    } else {
+      statusBadgeHtml = isSheetMode
+        ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">📄 시트조회</span>'
+        : '<span class="badge badge-gray" style="font-size:10px; padding:1px 5px;">미정산</span>';
+      amtHtml = `<div style="font-size:12px; font-weight:700; color:var(--muted); margin-top:2px;">${isSheetMode ? '시트 열기 →' : '눌러서 조회 →'}</div>`;
+    }
 
-              <div class="stu-meta" style="margin-top:1px;">${esc(cutoffHint + rateTag + taxHint)}${cRec.confirmedAt ? (isSheetMode ? ' · 시트반영 ' : ' · 확정 ') + esc(cRec.confirmedAt.slice(5, 16)) : ''}</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-              <span class="payday-amt" style="color:#0f172a;">${fmtWon(net)}</span>
-              <button type="button" class="btn btn-outline btn-sm" style="padding:3px 7px; font-size:11px;" onclick="event.stopPropagation(); copyPlainWonNumber(${net}, '${esc(t.name)}', '실지급액')">복사</button>
-            </div>
-          </div>`;
-      }
-
-      if (dRec) {
-        const net = Math.round(Number(dRec.netAmount) || 0);
-        dayDraftNet += net; grandDraftNet += net; grandDraftCnt++;
-        return `
-          <div class="payday-row" style="background:#fffaf5;" onclick="selectTeacherForSettlement('${esc(t.name)}')">
-            <div style="min-width:0;">
-              <div style="font-weight:700; font-size:14px;">${esc(t.name)} <span class="badge badge-orange" style="font-size:10px; padding:1px 5px;">📝 검토대기</span></div>
-
-
-              <div class="stu-meta" style="margin-top:1px; color:#9a3412;">${esc(cutoffHint)}임시저장 ${esc((dRec.savedAt || '').slice(5, 16))} · 세후 예정</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-              <span class="payday-amt" style="color:#c2410c;">${fmtWon(net)}</span>
-              <button type="button" class="btn btn-warn btn-sm" style="width:auto; padding:3px 8px; font-size:11px;">열기</button>
-            </div>
-          </div>`;
-      }
-
-      return `
-        <div class="payday-row" onclick="selectTeacherForSettlement('${esc(t.name)}')">
-          <div style="min-width:0;">
-
-            <div style="font-weight:700; font-size:14px; color:#475569;">${esc(t.name)} ${isSheetMode ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">📄 시트조회</span>' : '<span class="badge badge-gray" style="font-size:10px; padding:1px 5px;">미정산</span>'}</div>
-
-            <div class="stu-meta" style="margin-top:1px;">${esc(cutoffHint + rateTag + taxHint)}</div>
-          </div>
-
-          <div style="flex-shrink:0;"><span class="btn btn-outline btn-sm" style="padding:3px 8px; font-size:11px;">${isSheetMode ? '시트 열기 →' : '조회 →'}</span></div>
-        </div>`;
-    }).join('');
-
-    const dayLabel = dayKey === '말일' ? '말일 지급' : (dayKey === '미설정' ? '지급일 미설정' : `${dayKey}일 지급`);
-    const dayExpectedNet = dayConfirmedNet + dayDraftNet;
-    const sumRightHtml = dayDraftNet > 0
-      ? `<div style="text-align:right;">
-           <div style="font-size:14px; font-weight:800; color:#0f172a;">확정 ${fmtWon(dayConfirmedNet)}</div>
-           <div style="font-size:11px; font-weight:700; color:#c2410c;">임시포함 ${fmtWon(dayExpectedNet)}</div>
-         </div>`
-      : `<div style="font-size:15px; font-weight:800; color:${dayConfirmedNet > 0 ? '#1d4ed8' : '#94a3b8'};">총합 ${fmtWon(dayConfirmedNet)}</div>`;
-
-    groupsHtml += `
-      <div class="payday-group">
-        <div class="payday-head">
-          <div><span style="font-weight:800; font-size:14px; color:#0f172a;">📅 ${esc(dayLabel)}</span> <span class="badge badge-gray" style="margin-left:4px;">${list.length}명</span></div>
-          ${sumRightHtml}
-        </div>
-        <div>${rowsHtml}</div>
-      </div>`;
-  });
-
-  const grandExpectedNet = grandConfirmedNet + grandDraftNet;
-  const subBannerTxt = grandDraftCnt > 0
-    ? `확정 ${grandConfirmedCnt}명 · 검토대기 ${grandDraftCnt}명 (임시포함 예정 ${fmtWon(grandExpectedNet)})`
-    : `확정 ${grandConfirmedCnt}명 / 전체 ${displayTeachers.length}명 · 강사를 누르면 상세로 이동`;
-
-  wrap.innerHTML = `
-    <div class="payday-total-banner">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+    return `
+      <button type="button" class="settle-t-card ${cardCls}" onclick="selectTeacherForSettlement('${esc(t.name)}')">
         <div>
-          <div style="font-size:12px; color:#94a3b8; font-weight:600;">💸 ${esc(yStr)}년 ${Number(mStr)}월 확정 실지급 총합 (세후)</div>
-          <div style="font-size:22px; font-weight:800; margin-top:3px;">${fmtWon(grandConfirmedNet)}</div>
-          <div style="font-size:11px; color:#cbd5e1; margin-top:3px;">${esc(subBannerTxt)}</div>
+          <div class="settle-t-card-head">
+            <span class="settle-t-card-name">${esc(t.name)}</span>
+            ${statusBadgeHtml}
+          </div>
+          <div class="settle-t-card-sub" style="margin-top:4px;">${esc(dayTxt + diffTag)} · ${esc(rateTag + taxHint)}</div>
         </div>
-        <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.16); color:#fff; white-space:nowrap;" onclick="copyPaydayNetSummary('${esc(ym)}')">📋 송금 복사</button>
-      </div>
-    </div>
-    ${groupsHtml || '<div class="card empty">등록된 강사가 없습니다. [⚙️ 설정]에서 강사를 추가해 주세요.</div>'}`;
+        ${amtHtml}
+      </button>`;
+  }).join('');
+
+  wrap.innerHTML = `<div class="settle-card-grid">${cardsHtml}</div>`;
 }
 
 let PREV_SETTLE_MONTH = '';
@@ -6806,8 +6763,10 @@ function recalcSettlementTotals() {
   r.baseGrossAmount = baseGross; r.fixedTotal = fixedTotal; r.hourlyTotal = hourlyTotal; r.adjustmentTotal = adjTotal;
   const taxable = Math.max(0, Math.round(baseGross + fixedTotal + hourlyTotal + adjTotal));
   r.grossAmount = taxable;
-  r.netAmount = r.applyTax ? Math.ceil(taxable * 0.967) : Math.ceil(taxable);
-  r.taxAmount = r.applyTax ? (taxable - r.netAmount) : 0;
+
+  r.netAmount = taxable <= 0 ? 0 : (r.applyTax ? Math.ceil(taxable * 0.967) : Math.ceil(taxable));
+
+  r.taxAmount = (taxable > 0 && r.applyTax) ? (taxable - r.netAmount) : 0;
 }
 
 function addSettleAdjustment(label) {
