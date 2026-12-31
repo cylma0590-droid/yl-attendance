@@ -5580,19 +5580,16 @@ function renderScheduleList() {
         return `
 
 
-          <div class="sched-done-item">
 
+          <div class="sched-done-item">
 
             <div class="sched-done-left">
 
-
-                <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
-
+              <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
 
               <div class="stu-meta">요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
 
-
-
+            </div>
             <div class="sched-done-right">
               <div class="badge-stack">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
 
@@ -6659,8 +6656,10 @@ function renderConfirmedSettlementSummary() {
   };
 
   groups.forEach((list, dayKey) => {
-    if (list.length < 2) {
-      singleBuf.push(list[0]);
+
+    if (dayKey === '미설정' || list.length < 2) {
+
+      singleBuf.push(...list);
       return;
     }
     flushSingles();
