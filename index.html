@@ -394,11 +394,21 @@
   .section-title-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 
+
   .sched-done-item {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px 12px; border-bottom: 1px solid var(--border);
   }
   .sched-done-item:last-child { border-bottom: none; }
+
+  .sched-done-left { min-width: 0; flex: 1; }
+  .sched-done-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .sched-done-ctrl { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  @media (max-width: 540px) {
+    .sched-done-item { flex-direction: column; align-items: stretch; gap: 7px; }
+    .sched-done-right { width: 100%; justify-content: space-between; }
+  }
   .btn-x {
     width: 30px; height: 30px; border-radius: 7px; border: 1px solid #fecaca;
     background: #fef2f2; color: var(--danger); font-weight: 800; font-size: 14px;
@@ -492,6 +502,22 @@
   .settle-t-card-name { font-size: 14px; font-weight: 800; color: var(--text); word-break: keep-all; }
   .settle-t-card-sub { font-size: 11px; color: var(--muted); line-height: 1.35; }
   .settle-t-card-amt { font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+
+  .settle-payday-pill {
+    display: inline-block; padding: 2px 7px; border-radius: 6px;
+    background: #e0f2fe; color: #0369a1; font-size: 12px; font-weight: 800;
+    line-height: 1.3; white-space: nowrap;
+  }
+  .settle-payday-pill.month-end { background: #ede9fe; color: #6d28d9; }
+  .settle-payday-pill.unset { background: #f1f5f9; color: #64748b; }
+  .settle-group-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 10px;
+    padding: 8px 11px; margin: 12px 0 8px;
+  }
+  .settle-group-head:first-child { margin-top: 0; }
+  .settle-group-title { font-weight: 800; font-size: 13px; color: #0f172a; display: flex; align-items: center; gap: 5px; }
+  .settle-group-sum { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .settle-detail-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
   .settle-detail-bar select { flex: 1; padding: 6px 8px; font-size: 13px; font-weight: 700; min-width: 0; }
   .sheet-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 10px; background: #fff; margin-top: 8px; }
@@ -4692,6 +4718,8 @@ function renderAdminAlerts() {
           ${postMsgBtn}
           ${pushBtn}
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
+
+        </div>
       </div>`;
   };
 
@@ -4734,6 +4762,8 @@ function renderAdminAlerts() {
           ${lastMsgBtn}
           ${pushBtn}
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
+
+        </div>
       </div>`;
   };
 
@@ -4776,6 +4806,8 @@ function renderAdminAlerts() {
 
           ${mainBtns}
           <button class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
+
+        </div>
       </div>`;
   };
 
@@ -5547,23 +5579,26 @@ function renderScheduleList() {
 
         return `
 
-          <div class="sched-done-item" style="display:block;">
 
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+          <div class="sched-done-item">
 
-              <div style="min-width:0;">
+
+            <div class="sched-done-left">
+
 
                 <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
 
-                <div class="stu-meta">${esc(s.teacher || '미지정')} · 요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
 
-              </div>
+              <div class="stu-meta">요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
 
-              <div class="badge-stack" style="flex-shrink:0;">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
 
-            </div>
 
-            <div style="display:flex; justify-content:flex-end; align-items:center; gap:6px; margin-top:7px;">
+            <div class="sched-done-right">
+              <div class="badge-stack">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
+
+
+
+              <div class="sched-done-ctrl">
 
               <select class="sched-cr-sel ${cr !== 1 ? 'non-default' : ''}" title="예정 회차" onchange="changeScheduledCredits('${esc(s.id)}', this.value)">
 
@@ -5574,6 +5609,8 @@ function renderScheduleList() {
               <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px; font-size:12px; white-space:nowrap;" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
 
               <button class="btn-x" title="배정 취소" onclick="removeScheduledOne('${esc(s.id)}')">✕</button>
+
+              </div>
             </div>
           </div>`;
       }).join('');
@@ -6460,13 +6497,68 @@ function removeConfirmedSummaryUI(ym, teacher) {
   });
 }
 
+
+function copySinglePaydayNetSummary(ym, dayKey) {
+  if (!STATE || !ym) return;
+  const allMonthConfirmed = (Array.isArray(STATE.settledSummaries) ? STATE.settledSummaries : []).filter(x => x.ym === ym);
+  const allMonthDrafts = (Array.isArray(STATE.settledDrafts) ? STATE.settledDrafts : []).filter(x => x.ym === ym && x.status === '검토대기');
+  const confirmedByNorm = {};
+  allMonthConfirmed.forEach(x => { confirmedByNorm[compactName(stripRetiredTeacher(x.teacher))] = x; });
+  const draftByNorm = {};
+  allMonthDrafts.forEach(x => {
+    const n = compactName(stripRetiredTeacher(x.teacher));
+    if (!confirmedByNorm[n]) draftByNorm[n] = x;
+  });
+
+  const list = getTeacherSettleList().filter(t => {
+    const n = compactName(stripRetiredTeacher(t.name));
+    if (t.retired && !confirmedByNorm[n] && !draftByNorm[n]) return false;
+    return (t.effectivePayDay || '미설정') === dayKey;
+  });
+  if (!list.length) return toast('복사할 강사 내역이 없습니다.');
+
+  const [y, m] = ym.split('-');
+  const dayLabel = dayKey === '말일' ? '말일 지급' : (dayKey === '미설정' ? '지급일 미설정' : `${dayKey}일 지급`);
+  let dayConfirmed = 0;
+  let dayWithDraft = 0;
+  const lines = [`[${y}년 ${Number(m)}월 ${dayLabel} 강사료 실지급(세후)]`];
+  list.forEach(t => {
+    const n = compactName(stripRetiredTeacher(t.name));
+    const cRec = confirmedByNorm[n];
+    const dRec = !cRec ? draftByNorm[n] : null;
+    if (cRec) {
+      const net = Math.max(0, Math.round(Number(cRec.netAmount) || 0));
+      dayConfirmed += net; dayWithDraft += net;
+      lines.push(`• ${t.name} [확정]: ${net.toLocaleString('ko-KR')}원`);
+    } else if (dRec) {
+      const net = Math.max(0, Math.round(Number(dRec.netAmount) || 0));
+      dayWithDraft += net;
+      lines.push(`• ${t.name} [검토대기]: ${net.toLocaleString('ko-KR')}원`);
+    } else {
+      lines.push(`• ${t.name} [미정산]`);
+    }
+  });
+  lines.push('------------------------');
+  lines.push(`확정 총합: ${dayConfirmed.toLocaleString('ko-KR')}원`);
+  if (dayWithDraft !== dayConfirmed) {
+    lines.push(`임시포함 예정 총합: ${dayWithDraft.toLocaleString('ko-KR')}원`);
+  }
+
+  const txt = lines.join('\n');
+  const msg = `${Number(m)}월 ${dayLabel} 실지급 총합이 복사되었습니다!`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast(msg)).catch(() => fallbackCopy_(txt, msg));
+  } else {
+    fallbackCopy_(txt, msg);
+  }
+}
+
 function renderConfirmedSettlementSummary() {
   const wrap = document.getElementById('settle-confirmed-summary');
   if (!wrap || !STATE) return;
   const ym = (document.getElementById('settle-month') && document.getElementById('settle-month').value) || (STATE.today ? STATE.today.slice(0, 7) : '');
   if (!ym) { wrap.innerHTML = ''; return; }
 
-  const [yStr, mStr] = ym.split('-');
   const allMonthConfirmed = (Array.isArray(STATE.settledSummaries) ? STATE.settledSummaries : []).filter(x => x.ym === ym);
   const allMonthDrafts = (Array.isArray(STATE.settledDrafts) ? STATE.settledDrafts : []).filter(x => x.ym === ym && x.status === '검토대기');
 
@@ -6491,14 +6583,18 @@ function renderConfirmedSettlementSummary() {
     return;
   }
 
-  const cardsHtml = displayTeachers.map(t => {
+
+  const renderTeacherCard = (t) => {
     const n = compactName(stripRetiredTeacher(t.name));
     const cRec = confirmedByNorm[n];
     const dRec = !cRec ? draftByNorm[n] : null;
     const ep = t.effectivePayDay || t.settleDay || '';
-    const dayTxt = ep ? (ep === '말일' ? '말일' : `${ep}일`) : '미설정';
+
+    const dayPillTxt = ep ? (ep === '말일' ? '📅 말일 지급' : `📅 ${ep}일 지급`) : '지급일 미설정';
+    const dayPillCls = !ep ? 'unset' : (ep === '말일' ? 'month-end' : '');
     const diffTag = (t.payDay && t.settleDay && t.payDay !== t.settleDay)
-      ? `(${t.settleDay === '말일' ? '말일' : t.settleDay + '일'}마감)`
+
+      ? `${t.settleDay === '말일' ? '말일' : t.settleDay + '일'}마감 · `
       : '';
     const rateTag = t.settleType === '고정급' ? '고정급' : `${t.settleRate}%`;
     const taxHint = t.applyTax ? '·3.3%' : '';
@@ -6534,13 +6630,74 @@ function renderConfirmedSettlementSummary() {
             <span class="settle-t-card-name">${esc(t.name)}</span>
             ${statusBadgeHtml}
           </div>
-          <div class="settle-t-card-sub" style="margin-top:4px;">${esc(dayTxt + diffTag)} · ${esc(rateTag + taxHint)}</div>
+
+          <div style="margin-top:5px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+            <span class="settle-payday-pill ${dayPillCls}">${esc(dayPillTxt)}</span>
+          </div>
+          <div class="settle-t-card-sub" style="margin-top:3px;">${esc(diffTag + rateTag + taxHint)}</div>
         </div>
         ${amtHtml}
       </button>`;
-  }).join('');
 
-  wrap.innerHTML = `<div class="settle-card-grid">${cardsHtml}</div>`;
+  };
+
+
+  // 지급일순으로 묶되 2명 이상 같은 날인 그룹만 총합 헤더 바를 표시하고, 1명뿐인 날짜들은 2열 카드 그리드로 빈 칸 없이 이어 배치
+  const groups = new Map();
+  displayTeachers.forEach(t => {
+    const k = t.effectivePayDay || '미설정';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  });
+
+  let html = '';
+  let singleBuf = [];
+  const flushSingles = () => {
+    if (!singleBuf.length) return;
+    html += `<div class="settle-card-grid">${singleBuf.map(renderTeacherCard).join('')}</div>`;
+    singleBuf = [];
+  };
+
+  groups.forEach((list, dayKey) => {
+    if (list.length < 2) {
+      singleBuf.push(list[0]);
+      return;
+    }
+    flushSingles();
+    const dayLabel = dayKey === '말일' ? '말일 지급' : (dayKey === '미설정' ? '지급일 미설정' : `${dayKey}일 지급`);
+    let dayConfirmed = 0;
+    let dayWithDraft = 0;
+    list.forEach(t => {
+      const n = compactName(stripRetiredTeacher(t.name));
+      const cRec = confirmedByNorm[n];
+      const dRec = !cRec ? draftByNorm[n] : null;
+      if (cRec) {
+        const net = Math.max(0, Math.round(Number(cRec.netAmount) || 0));
+        dayConfirmed += net; dayWithDraft += net;
+      } else if (dRec) {
+        dayWithDraft += Math.max(0, Math.round(Number(dRec.netAmount) || 0));
+      }
+    });
+    const draftHint = dayWithDraft !== dayConfirmed
+      ? `<span style="font-size:11px; font-weight:700; color:#c2410c;">(임시포함 ${fmtWon(dayWithDraft)})</span>`
+      : '';
+    html += `
+      <div class="settle-group-head">
+        <div class="settle-group-title">
+          <span>📅 ${esc(dayLabel)}</span>
+          <span class="badge badge-blue">${list.length}명</span>
+        </div>
+        <div class="settle-group-sum">
+          <span style="font-weight:800; font-size:14px; color:${dayConfirmed > 0 ? '#1d4ed8' : '#64748b'};">총합 ${fmtWon(dayConfirmed)}</span>
+          ${draftHint}
+          <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px; background:#fff;" onclick="copySinglePaydayNetSummary('${esc(ym)}', '${esc(dayKey)}')">복사</button>
+        </div>
+      </div>
+      <div class="settle-card-grid">${list.map(renderTeacherCard).join('')}</div>`;
+  });
+  flushSingles();
+
+  wrap.innerHTML = html;
 }
 
 let PREV_SETTLE_MONTH = '';
@@ -6651,12 +6808,24 @@ function loadHistoricalSheetTab() {
       .withSuccessHandler(res => {
         showLoad(false);
         if (!res || res.notFound) return toast((res && res.reason) || '강사 시트에서 해당 월 탭을 찾지 못했습니다.');
+
+        if (Array.isArray(res.settledSummaries) || Array.isArray(res.settledDrafts)) {
+          applyServerState({
+            partial: true,
+            kind: 'settledSummaries',
+            settledSummaries: Array.isArray(res.settledSummaries) ? res.settledSummaries : STATE.settledSummaries,
+            settledDrafts: Array.isArray(res.settledDrafts) ? res.settledDrafts : STATE.settledDrafts
+          });
+          putCachedDraftForTeacher_(ym, teacher, res);
+          renderConfirmedSettlementSummary();
+        }
         LAST_SETTLE_DATA = res;
         SETTLE_EDIT_SIDS = new Set();
         SETTLE_DIRTY = false;
         if (!res.isSheetHistory) recalcSettlementTotals();
         renderSettlementResult(LAST_SETTLE_DATA);
-        toast(`[${res.tabName}] 시트 내역을 불러왔습니다.`);
+
+        toast(`[${res.tabName}] 시트 내역을 불러와 반영했습니다.`);
       })
       .withFailureHandler(err => { showLoad(false); alert('시트 불러오기 오류:\n' + (err.message || err)); })
       .getHistoricalSheetSettlement(AUTH, teacher, ym);
