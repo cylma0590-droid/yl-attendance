@@ -210,6 +210,10 @@
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
     background: #e2e8f0; padding: 5px; border-radius: 11px; margin-bottom: 14px;
   }
+  .teacher-nav-tabs {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px;
+    background: #e2e8f0; padding: 5px; border-radius: 11px; margin-bottom: 12px;
+  }
   .nav-tab {
     border: none; background: transparent; padding: 9px 4px; border-radius: 7px;
     font-weight: 700; font-size: 13px; color: #475569; cursor: pointer; white-space: nowrap;
@@ -502,28 +506,52 @@
     </div>
     <div class="header-actions">
       <button id="btn-hdr-notion" class="btn-hdr-sync" style="display:none;" onclick="runNotionSync()">🔄 노션</button>
+      <button id="btn-hdr-pin" class="btn-logout" style="display:none;" onclick="openChangePinModal(false)">🔑 PIN</button>
       <button class="btn-logout" onclick="doLogout()">로그아웃</button>
     </div>
   </div>
 
   <!-- 강사 전용 화면 -->
   <div id="panel-teacher" class="container" style="display:none;">
-    <div class="date-bar">
-      <span style="font-weight:700; font-size:13px; white-space:nowrap;">수업 날짜</span>
-      <input type="date" id="t-date" onchange="reloadWithDate(this.value, 'teacher')">
-      <button class="btn btn-outline btn-sm" onclick="goTodayDate('teacher')">오늘</button>
+    <div class="teacher-nav-tabs">
+      <button id="ttab-att" class="nav-tab active" onclick="switchTeacherTab('att')">✅ 오늘 출석</button>
+      <button id="ttab-students" class="nav-tab" onclick="switchTeacherTab('students')">👥 내 학생</button>
     </div>
-    <div id="t-missed-alerts"></div>
-    <div id="t-live-summary"></div>
-    <div id="t-batch-bar"></div>
-    <div id="t-list"></div>
 
-    <div class="card" style="margin-top:14px;">
-      <div style="font-weight:700; font-size:13px; margin-bottom:8px;">➕ 배정 외 당일 보강/추가 학생 체크</div>
-      <div style="display:flex; gap:8px;">
-        <select id="t-extra-stu" style="flex:1;"></select>
-        <button class="btn btn-outline btn-sm" onclick="addExtraStudentToTeacherView()">목록에 띄우기</button>
+    <div id="teacher-att">
+      <div class="date-bar">
+        <span style="font-weight:700; font-size:13px; white-space:nowrap;">수업 날짜</span>
+        <input type="date" id="t-date" onchange="reloadWithDate(this.value, 'teacher')">
+        <button class="btn btn-outline btn-sm" onclick="goTodayDate('teacher')">오늘</button>
       </div>
+      <div id="t-missed-alerts"></div>
+      <div id="t-live-summary"></div>
+      <div id="t-batch-bar"></div>
+      <div id="t-list"></div>
+
+      <div class="card" style="margin-top:14px;">
+        <div style="font-weight:700; font-size:13px; margin-bottom:8px;">➕ 배정 외 당일 보강/추가 학생 체크</div>
+        <div style="display:flex; gap:8px;">
+          <select id="t-extra-stu" style="flex:1;"></select>
+          <button class="btn btn-outline btn-sm" onclick="addExtraStudentToTeacherView()">목록에 띄우기</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="teacher-students" style="display:none;">
+      <div id="t-stu-summary"></div>
+      <div style="display:flex; gap:6px; margin-bottom:10px;">
+        <input id="t-stu-search" placeholder="학생 이름 / 과정 검색..." oninput="debounceRender('tstu', renderTeacherStudentList, 120)" style="flex:1; padding:8px 10px; font-size:13px;">
+        <select id="t-stu-status-filter" onchange="onTeacherStudentFilterChange()" style="width:124px; padding:8px 6px; font-size:13px;">
+          <option value="활성">재원·휴원·예정</option>
+          <option value="재원">재원</option>
+          <option value="휴원">휴원</option>
+          <option value="퇴원예정">퇴원예정</option>
+          <option value="퇴원">퇴원생</option>
+          <option value="전체">전체</option>
+        </select>
+      </div>
+      <div id="t-stu-list"></div>
     </div>
   </div>
 
@@ -923,6 +951,25 @@
   </div>
 </div>
 
+<!-- 모달: 강사 PIN 자가 변경 -->
+<div id="modal-change-pin" class="modal-bg" onclick="if(event.target===this) closeModal('modal-change-pin')">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="mpin-title">🔑 비밀번호(PIN) 변경</h3>
+      <button class="btn btn-outline btn-sm" onclick="closeModal('modal-change-pin')">닫기</button>
+    </div>
+    <div id="mpin-desc" class="hint-box" style="margin-bottom:10px;"></div>
+    <label>새 비밀번호 (숫자 4~8자리)</label>
+    <input id="mpin-new" type="password" inputmode="numeric" maxlength="8" placeholder="새 비밀번호 입력">
+    <label>새 비밀번호 확인</label>
+    <input id="mpin-confirm" type="password" inputmode="numeric" maxlength="8" placeholder="한 번 더 입력" onkeydown="if(event.key==='Enter') submitChangePin()">
+    <div style="display:flex; gap:6px; margin-top:16px;">
+      <button id="mpin-later-btn" type="button" class="btn btn-outline" style="width:auto;" onclick="closeModal('modal-change-pin')">나중에 바꾸기</button>
+      <button type="button" class="btn btn-primary" style="flex:1;" onclick="submitChangePin()">비밀번호 변경하기</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // Apps Script 웹앱 배포 URL (새 배포로 주소가 바뀐 경우에만 이 한 줄을 수정하세요)
 const API_URL = 'https://script.google.com/macros/s/AKfycbzYZrQ2KhA7VV84IuwW1V0Vg-ypz8CAjDc072LqX_OCwwbfS3MYlBOe3C7Z-KsnCQSQFQ/exec';
@@ -997,6 +1044,15 @@ let STATE = null;
 let DAY_CACHE = {};
 let DAY_SYNC_MS = {};
 let ADMIN_TAB = 'alerts';
+let TEACHER_TAB = 'att';
+let TEACHER_INACTIVE_LOADED = false;
+let TEACHER_INACTIVE_LOADING = false;
+let PIN_PROMPT_SHOWN = false;
+let HIST_CACHE = {};
+let EXTRA_DAY_RECORDS = {};
+let OP_FLUSH_TIMER = null;
+let HIST_CHARGES_STORE = [];
+let SETTLE_LOG_STORE = {};
 let ADMIN_DATES_INIT_TODAY = '';
 let ADMIN_SCHED_DATE = '';
 let ADMIN_ATT_DATE = '';
@@ -1122,7 +1178,13 @@ function esc(s) {
     .replace(/\x27/g, '&' + '#39;');
 }
 
-function deepClone(obj) { return obj ? JSON.parse(JSON.stringify(obj)) : null; }
+function deepClone(obj) {
+  if (!obj) return null;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(obj); } catch (e) {}
+  }
+  return JSON.parse(JSON.stringify(obj));
+}
 function round1(num) { return Math.round((Number(num) || 0) * 10) / 10; }
 function fmtWon(n) { return Math.round(Number(n) || 0).toLocaleString('ko-KR') + '원'; }
 function compactName(s) { return String(s || '').replace(/\s+/g, '').trim(); }
@@ -1630,6 +1692,7 @@ function syncDayCacheFromState(stObj, syncTimeMs) {
         dayRecords: Object.assign({}, snap.dayRecords || {})
       };
       DAY_SYNC_MS[dt] = nowMs;
+      delete EXTRA_DAY_RECORDS[dt];
     });
   }
   if (stObj.targetDate) {
@@ -1639,6 +1702,7 @@ function syncDayCacheFromState(stObj, syncTimeMs) {
       dayRecords: Object.assign({}, stObj.dayRecords || {})
     };
     DAY_SYNC_MS[stObj.targetDate] = nowMs;
+    delete EXTRA_DAY_RECORDS[stObj.targetDate];
   }
 }
 
@@ -1767,6 +1831,7 @@ function mergePartialIntoState(targetState, res) {
         dayRecords: Object.assign({}, res.dayRecords || {})
       };
       DAY_SYNC_MS[dt] = Date.now();
+      delete EXTRA_DAY_RECORDS[dt];
     }
     if (Array.isArray(res.extraStudents) && res.extraStudents.length > 0) {
       const byId = new Map((targetState.students || []).map(s => [s.id, s]));
@@ -1803,11 +1868,19 @@ function mergePartialIntoState(targetState, res) {
       targetState.students = Array.from(byId.values());
     }
 
+    (res.studentIds || []).forEach(sid => { delete HIST_CACHE[sid]; });
+
     if (res.date && DAY_CACHE[res.date]) {
       if (!DAY_CACHE[res.date].dayRecords) DAY_CACHE[res.date].dayRecords = {};
       (res.studentIds || []).forEach(sid => {
         if (res.dayRecords && res.dayRecords[sid]) DAY_CACHE[res.date].dayRecords[sid] = res.dayRecords[sid];
         else delete DAY_CACHE[res.date].dayRecords[sid];
+      });
+    } else if (res.date) {
+      if (!EXTRA_DAY_RECORDS[res.date]) EXTRA_DAY_RECORDS[res.date] = {};
+      (res.studentIds || []).forEach(sid => {
+        if (res.dayRecords && res.dayRecords[sid]) EXTRA_DAY_RECORDS[res.date][sid] = res.dayRecords[sid];
+        else delete EXTRA_DAY_RECORDS[res.date][sid];
       });
     }
     if (targetState.targetDate === res.date) {
@@ -1831,6 +1904,7 @@ function mergePartialIntoState(targetState, res) {
       targetState.unscheduledAlerts = res.unscheduledAlerts;
     }
   } else if (res.kind === 'removeSchedule') {
+    if (res.studentId) delete HIST_CACHE[res.studentId];
     if (res.date && DAY_CACHE[res.date]) {
       DAY_CACHE[res.date].scheduledIds = (DAY_CACHE[res.date].scheduledIds || []).filter(id => id !== res.studentId);
       if (DAY_CACHE[res.date].scheduledCreditsById) delete DAY_CACHE[res.date].scheduledCreditsById[res.studentId];
@@ -1849,7 +1923,7 @@ function mergePartialIntoState(targetState, res) {
   } else if (res.kind === 'student') {
     if (Array.isArray(res.students) && res.students.length > 0) {
       const byId = new Map((targetState.students || []).map(s => [s.id, s]));
-      res.students.forEach(u => byId.set(u.id, u));
+      res.students.forEach(u => { byId.set(u.id, u); delete HIST_CACHE[u.id]; });
       targetState.students = Array.from(byId.values());
     }
 
@@ -1876,6 +1950,11 @@ function mergePartialIntoState(targetState, res) {
     }
 
   } else if (res.kind === 'schedule') {
+    if (res.clearPendingDate) {
+      HIST_CACHE = {};
+    } else if (Array.isArray(res.scheduledIds)) {
+      res.scheduledIds.forEach(sid => { delete HIST_CACHE[sid]; });
+    }
     if (res.date) {
       const prevRecs = (DAY_CACHE[res.date] && DAY_CACHE[res.date].dayRecords) || {};
       DAY_CACHE[res.date] = {
@@ -1952,13 +2031,17 @@ function applyServerState(payload) {
 /* ================= 즉시 반영 UI · 영구 대기열 · 자동 복구/재시도 엔진 ================= */
 
 window.addEventListener('beforeunload', function(e) {
-
+  if (OP_FLUSH_TIMER) { clearTimeout(OP_FLUSH_TIMER); OP_FLUSH_TIMER = null; }
   if (STATE_CACHE_TIMER && CONFIRMED_STATE && AUTH && AUTH.pin) { saveStateCache(AUTH, CONFIRMED_STATE, true); }
-  if (OP_QUEUE.length > 0) {
-    PAGE_UNLOADING = true;
-    saveOpQueue();
+  if (OP_QUEUE.length > 0 || SETTLE_DIRTY) {
+    if (OP_QUEUE.length > 0) {
+      PAGE_UNLOADING = true;
+      saveOpQueue();
+    }
     e.preventDefault();
-    e.returnValue = '출석/배정 변경 사항을 서버에 저장 중입니다. 창을 닫아도 다음 접속 시 자동 저장됩니다.';
+    e.returnValue = OP_QUEUE.length > 0
+      ? '출석/배정 변경 사항을 서버에 저장 중입니다. 창을 닫아도 다음 접속 시 자동 저장됩니다.'
+      : '저장하지 않은 정산 수정 사항이 있습니다.';
   }
 });
 window.addEventListener('pagehide', function() {
@@ -2138,13 +2221,36 @@ function replayOptimisticState() {
 }
 
 function enqueueOptimisticOp(opData) {
-  OP_QUEUE.push(Object.assign({ createdAt: Date.now() }, opData));
+  const newOp = Object.assign({ createdAt: Date.now() }, opData);
+  if (newOp.type === 'markAtt' || newOp.type === 'cancelAtt') {
+    const startIdx = OP_RUNNING ? 1 : 0;
+    for (let i = OP_QUEUE.length - 1; i >= startIdx; i--) {
+      const q = OP_QUEUE[i];
+      if (q && (q.type === 'markAtt' || q.type === 'cancelAtt') && q.date === newOp.date && q.studentId === newOp.studentId) {
+        OP_QUEUE.splice(i, 1);
+      }
+    }
+  }
+  OP_QUEUE.push(newOp);
   OP_PAUSED = false;
   saveOpQueue();
   replayOptimisticState();
   updateHeaderSyncPill();
-  renderApp();
-  processOpQueue();
+  if (typeof renderAttendanceFast_ === 'function' && (newOp.type === 'markAtt' || newOp.type === 'cancelAtt')) {
+    renderAttendanceFast_();
+  } else {
+    renderApp();
+  }
+  if (newOp.type === 'markAtt') {
+    if (OP_FLUSH_TIMER) clearTimeout(OP_FLUSH_TIMER);
+    OP_FLUSH_TIMER = setTimeout(() => {
+      OP_FLUSH_TIMER = null;
+      processOpQueue();
+    }, 180);
+  } else {
+    if (OP_FLUSH_TIMER) { clearTimeout(OP_FLUSH_TIMER); OP_FLUSH_TIMER = null; }
+    processOpQueue();
+  }
 }
 
 function retryPausedQueue() {
@@ -2172,9 +2278,18 @@ function processOpQueue() {
   OP_PAUSED = false;
   updateHeaderSyncPill();
   const op = OP_QUEUE[0];
+  const batchOps = [op];
+  if (op.type === 'markAtt') {
+    for (let i = 1; i < OP_QUEUE.length && batchOps.length < 30; i++) {
+      const nextOp = OP_QUEUE[i];
+      if (nextOp && nextOp.type === 'markAtt' && nextOp.date === op.date) batchOps.push(nextOp);
+      else break;
+    }
+  }
+  const batchCount = batchOps.length;
 
   const onSuccess = (serverPayload) => {
-    OP_QUEUE.shift();
+    OP_QUEUE.splice(0, batchCount);
     saveOpQueue();
     DATA_VERSION++;
     if (serverPayload) {
@@ -2191,7 +2306,11 @@ function processOpQueue() {
     OP_RUNNING = false;
     updateHeaderSyncPill();
     renderApp();
-    if (OP_QUEUE.length === 0 && op.successToast) toast(op.successToast);
+    const lastBatchOp = batchOps[batchCount - 1];
+    if (OP_QUEUE.length === 0) {
+      if (batchCount > 1) toast(`출석 ${batchCount}건 일괄 저장 완료`);
+      else if (lastBatchOp && lastBatchOp.successToast) toast(lastBatchOp.successToast);
+    }
     processOpQueue();
   };
 
@@ -2220,19 +2339,34 @@ function processOpQueue() {
       if (!PAGE_UNLOADING) toast(`일시 지연으로 미전송 ${OP_QUEUE.length}건을 기기에 보관 중입니다. 상단 배지를 눌러 재시도하세요.`);
       return;
     }
-    OP_QUEUE.shift();
+    OP_QUEUE.splice(0, batchCount);
     saveOpQueue();
     replayOptimisticState();
     updateHeaderSyncPill();
     renderApp();
-    alert(`⚠️ [${op.label}] 저장에 실패하여 원래 상태로 되돌렸습니다.\n\n사유: ${(err && err.message) || err}`);
+    const failTitle = batchCount > 1 ? `출석 ${batchCount}건 일괄 저장` : op.label;
+    alert(`⚠️ [${failTitle}] 저장에 실패하여 원래 상태로 되돌렸습니다.\n\n사유: ${(err && err.message) || err}`);
     processOpQueue();
   };
 
-  try { executeQueueOp(op, onSuccess, onFailure); } catch (e) { onFailure(e); }
+  try {
+    if (batchCount > 1) {
+      gasRun().withSuccessHandler(onSuccess).withFailureHandler(onFailure).saveAttendanceBatch(AUTH, {
+        date: batchOps[0].date,
+        items: batchOps.map(o => ({ studentId: o.studentId, status: o.status, memo: o.memo || '' }))
+      });
+    } else {
+      executeQueueOp(op, onSuccess, onFailure);
+    }
+  } catch (e) { onFailure(e); }
 }
 
 function runAfterQueue(fn) {
+  if (OP_FLUSH_TIMER) {
+    clearTimeout(OP_FLUSH_TIMER);
+    OP_FLUSH_TIMER = null;
+    processOpQueue();
+  }
   if (OP_QUEUE.length === 0 && !OP_RUNNING) { fn(); return; }
   showLoad(true, '이전 변경 사항 저장 완료 대기 중...');
   AFTER_QUEUE_CBS.push(fn);
@@ -2338,6 +2472,15 @@ function doLogout() {
     DAY_CACHE = {};
     DAY_SYNC_MS = {};
     ADMIN_TAB = 'alerts';
+    TEACHER_TAB = 'att';
+    TEACHER_INACTIVE_LOADED = false;
+    TEACHER_INACTIVE_LOADING = false;
+    PIN_PROMPT_SHOWN = false;
+    HIST_CACHE = {};
+    EXTRA_DAY_RECORDS = {};
+    HIST_CHARGES_STORE = [];
+    SETTLE_LOG_STORE = {};
+    if (OP_FLUSH_TIMER) { clearTimeout(OP_FLUSH_TIMER); OP_FLUSH_TIMER = null; }
     ADMIN_DATES_INIT_TODAY = '';
     ADMIN_SCHED_DATE = '';
     ADMIN_ATT_DATE = '';
@@ -2373,6 +2516,7 @@ function doLogout() {
     updateHeaderSyncPill();
     document.getElementById('login-pin').value = '';
     document.getElementById('btn-hdr-notion').style.display = 'none';
+    document.getElementById('btn-hdr-pin').style.display = 'none';
     document.getElementById('view-app').style.display = 'none';
     document.getElementById('view-login').style.display = 'block';
     setRole('teacher');
@@ -2751,7 +2895,10 @@ function renderApp() {
   const isAdmin = STATE.user.role === 'admin';
   document.getElementById('hdr-title').textContent = isAdmin ? '와이엘 출석부 (운영자)' : `와이엘 출석부 (${STATE.user.name} 강사)`;
   document.getElementById('hdr-sub').textContent = `오늘 ${STATE.today} (${getWeekdayKor(STATE.today)})`;
+
   document.getElementById('btn-hdr-notion').style.display = isAdmin ? 'inline-block' : 'none';
+  const pinBtn = document.getElementById('btn-hdr-pin');
+  if (pinBtn) pinBtn.style.display = isAdmin ? 'none' : 'inline-block';
   updateHeaderSyncPill();
 
   document.getElementById('panel-teacher').style.display = isAdmin ? 'none' : 'block';
@@ -2771,9 +2918,58 @@ function renderApp() {
     renderAdminCalPersistAlerts();
     showAdminTabPanel(ADMIN_TAB);
   } else {
+
     document.getElementById('t-date').value = STATE.targetDate;
-    renderTeacherPanel();
+    switchTeacherTab(TEACHER_TAB || 'att');
+    if (AUTH && AUTH.pin === '1234' && !PIN_PROMPT_SHOWN) {
+      PIN_PROMPT_SHOWN = true;
+      setTimeout(() => openChangePinModal(true), 250);
+    }
   }
+}
+
+
+function openChangePinModal(isFirstLogin) {
+  const titleEl = document.getElementById('mpin-title');
+  const descEl = document.getElementById('mpin-desc');
+  const laterBtn = document.getElementById('mpin-later-btn');
+  if (titleEl) titleEl.textContent = isFirstLogin ? '🔑 첫 로그인 비밀번호(PIN) 변경' : '🔑 비밀번호(PIN) 변경';
+  if (descEl) {
+    descEl.innerHTML = isFirstLogin
+      ? '현재 초기 비밀번호(<b>1234</b>)로 접속하셨습니다.<br>안전한 사용을 위해 본인만의 4~8자리 숫자로 변경해 주세요. (변경된 번호는 운영자 설정 화면에도 자동 반영됩니다.)'
+      : '사용하실 새 비밀번호(숫자 4~8자리)를 입력해 주세요.<br>변경된 번호는 이 기기에 자동 저장되며 운영자 설정 화면에도 반영됩니다.';
+  }
+  if (laterBtn) laterBtn.style.display = isFirstLogin ? 'inline-flex' : 'none';
+  const nEl = document.getElementById('mpin-new');
+  const cEl = document.getElementById('mpin-confirm');
+  if (nEl) nEl.value = '';
+  if (cEl) cEl.value = '';
+  document.getElementById('modal-change-pin').classList.add('open');
+  if (nEl) setTimeout(() => nEl.focus(), 60);
+}
+
+function submitChangePin() {
+  const newPin = (document.getElementById('mpin-new').value || '').trim();
+  const confirmPin = (document.getElementById('mpin-confirm').value || '').trim();
+  if (!/^\d{4,8}$/.test(newPin)) return toast('비밀번호는 숫자 4~8자리로 입력해 주세요.');
+  if (newPin !== confirmPin) return toast('새 비밀번호 확인이 일치하지 않습니다.');
+  if (newPin === String((AUTH && AUTH.pin) || '').trim()) return toast('현재 비밀번호와 다른 번호를 입력해 주세요.');
+  closeModal('modal-change-pin');
+  runAfterQueue(() => {
+    showLoad(true, '비밀번호(PIN) 변경 중...');
+    gasRun()
+      .withSuccessHandler(res => {
+        showLoad(false);
+        AUTH.pin = (res && res.newPin) || newPin;
+        try { localStorage.setItem(STORAGE_KEYS.AUTH, JSON.stringify(AUTH)); } catch (e) {}
+        toast('비밀번호(PIN)가 변경되었습니다!');
+      })
+      .withFailureHandler(err => {
+        showLoad(false);
+        alert('비밀번호 변경 오류:\n' + (err.message || err));
+      })
+      .changeMyPin(AUTH, newPin);
+  });
 }
 
 
@@ -3426,6 +3622,23 @@ function renderAttendanceCardsHtml(baseList, displayList, uncheckedCnt, showTeac
   return html;
 }
 
+
+function renderAttendanceFast_() {
+  if (!STATE) return;
+  if (STATE.user && STATE.user.role === 'admin') {
+    if (ADMIN_TAB === 'att') {
+      updateAdminAttTabBadge();
+      renderAdminUnscheduledAlerts();
+      renderAdminAttendance();
+    } else {
+      renderApp();
+    }
+  } else {
+    if (TEACHER_TAB === 'att') renderTeacherPanel();
+    else renderApp();
+  }
+}
+
 /* ================= 강사 화면 ================= */
 
 function renderTeacherPanel() {
@@ -3476,6 +3689,154 @@ function addExtraStudentToTeacherView() {
   EXTRA_TEACHER_IDS.add(sid);
   ATT_EXPANDED_IDS.add(sid);
   renderTeacherPanel();
+}
+
+
+/* ================= 강사 [👥 내 학생] 명단 탭 (퇴원생 지연 로딩) ================= */
+
+function switchTeacherTab(tab) {
+  TEACHER_TAB = (tab === 'students') ? 'students' : 'att';
+  const tAtt = document.getElementById('ttab-att');
+  const tStu = document.getElementById('ttab-students');
+  const pAtt = document.getElementById('teacher-att');
+  const pStu = document.getElementById('teacher-students');
+  if (tAtt) tAtt.classList.toggle('active', TEACHER_TAB === 'att');
+  if (tStu) tStu.classList.toggle('active', TEACHER_TAB === 'students');
+  if (pAtt) pAtt.style.display = TEACHER_TAB === 'att' ? 'block' : 'none';
+  if (pStu) pStu.style.display = TEACHER_TAB === 'students' ? 'block' : 'none';
+  if (TEACHER_TAB === 'students') {
+    renderTeacherStudentList();
+  } else {
+    renderTeacherPanel();
+  }
+}
+
+function onTeacherStudentFilterChange() {
+  const stEl = document.getElementById('t-stu-status-filter');
+  const stVal = stEl ? stEl.value : '활성';
+  if ((stVal === '퇴원' || stVal === '전체') && !TEACHER_INACTIVE_LOADED && !TEACHER_INACTIVE_LOADING) {
+    loadTeacherAllStudents();
+    return;
+  }
+  renderTeacherStudentList();
+}
+
+function loadTeacherAllStudents() {
+  if (!STATE || TEACHER_INACTIVE_LOADING) return;
+  TEACHER_INACTIVE_LOADING = true;
+  const wrap = document.getElementById('t-stu-list');
+  if (wrap) {
+    wrap.innerHTML = '<div class="card empty">⏳ 퇴원생 명단을 불러오는 중입니다...</div>';
+  }
+  runAfterQueue(() => {
+    gasRun()
+      .withSuccessHandler(res => {
+        const fetched = Array.isArray(res) ? res : ((res && Array.isArray(res.students)) ? res.students : []);
+        const mergeInto = (arr) => {
+          const base = Array.isArray(arr) ? arr : [];
+          const map = new Map();
+          base.forEach(s => { if (s && s.id) map.set(s.id, s); });
+          fetched.forEach(s => {
+            if (s && s.id) map.set(s.id, Object.assign({}, map.get(s.id) || {}, s));
+          });
+          return Array.from(map.values());
+        };
+        if (typeof CONFIRMED_STATE !== 'undefined' && CONFIRMED_STATE) {
+          CONFIRMED_STATE.students = mergeInto(CONFIRMED_STATE.students);
+        }
+        if (STATE) {
+          STATE.students = mergeInto(STATE.students);
+        }
+        TEACHER_INACTIVE_LOADED = true;
+        TEACHER_INACTIVE_LOADING = false;
+        if (typeof OP_QUEUE !== 'undefined' && OP_QUEUE.length > 0 && typeof replayOptimisticState === 'function') {
+          replayOptimisticState();
+        }
+        renderTeacherStudentList();
+      })
+      .withFailureHandler(err => {
+        TEACHER_INACTIVE_LOADING = false;
+        alert('퇴원생 명단 불러오기 오류:\n' + (err.message || err));
+        renderTeacherStudentList();
+      })
+      .getTeacherStudents(AUTH, true);
+  });
+}
+
+function renderTeacherStudentList() {
+  if (!STATE) return;
+  const searchEl = document.getElementById('t-stu-search');
+  const filterEl = document.getElementById('t-stu-status-filter');
+  const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+  const stFilter = filterEl ? filterEl.value : '활성';
+
+  const allStudents = STATE.students || [];
+  const myName = String((STATE.user && STATE.user.name) || '').trim();
+  const ownMatched = myName ? allStudents.filter(s => String(s.teacher || '').trim() === myName) : [];
+  const myStudents = ownMatched.length > 0 ? ownMatched : allStudents;
+
+  const activeCnt = myStudents.filter(s => s.status === '재원').length;
+  const leaveCnt = myStudents.filter(s => s.status === '휴원').length;
+  const pendingCnt = myStudents.filter(s => s.status === '퇴원예정').length;
+  const withdrawnCnt = myStudents.filter(s => s.status === '퇴원').length;
+
+  const list = myStudents
+    .filter(s => {
+      if (stFilter === '활성' && s.status !== '재원' && s.status !== '휴원' && s.status !== '퇴원예정') return false;
+      if (stFilter === '재원' && s.status !== '재원') return false;
+      if (stFilter === '휴원' && s.status !== '휴원') return false;
+      if (stFilter === '퇴원예정' && s.status !== '퇴원예정') return false;
+      if (stFilter === '퇴원' && s.status !== '퇴원') return false;
+      if (q && !`${s.name || ''} ${s.course || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+
+  const sumWrap = document.getElementById('t-stu-summary');
+  if (sumWrap) {
+    const parts = [`재원 ${activeCnt}명`];
+    if (leaveCnt > 0) parts.push(`휴원 ${leaveCnt}명`);
+    if (pendingCnt > 0) parts.push(`퇴원예정 ${pendingCnt}명`);
+    if (TEACHER_INACTIVE_LOADED) parts.push(`퇴원 ${withdrawnCnt}명`);
+    sumWrap.innerHTML = `
+      <div class="card" style="padding:10px 12px; margin-bottom:10px; background:#f8fafc;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div>
+            <span style="font-weight:800; font-size:14px; color:var(--text);">👥 내 담당 학생 <span style="color:var(--primary);">${activeCnt + leaveCnt + pendingCnt}명</span></span>
+            <div class="stu-meta" style="margin-top:2px;">${esc(parts.join(' · '))}</div>
+          </div>
+          <span class="badge badge-gray">표시 ${list.length}명 · 이름순</span>
+        </div>
+      </div>`;
+  }
+
+  const wrap = document.getElementById('t-stu-list');
+  if (!wrap) return;
+  if (!list.length) {
+    wrap.innerHTML = '<div class="card empty">조건에 맞는 담당 학생이 없습니다.</div>';
+    return;
+  }
+
+  wrap.innerHTML = list.map(s => {
+    const metaParts = [
+      `요일: ${esc(s.days || '-')}`,
+      s.course ? `과정: ${esc(s.course)}` : '',
+      `최근출석: ${esc(s.lastDate || '없음')}`
+    ].filter(Boolean).join(' · ');
+    return `
+      <div class="card">
+        <div class="stu-top">
+          <div style="min-width:0;">
+            <div class="stu-name">${esc(s.name)} ${statusBadge(s.status)}</div>
+            <div class="stu-meta">${metaParts}</div>
+          </div>
+          <div class="badge-stack">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-outline btn-sm" onclick="openHistory('${esc(s.id)}')">📋 출석부 이력</button>
+        </div>
+      </div>`;
+  }).join('');
 }
 
 
@@ -3655,7 +4016,14 @@ function showAdminTabPanel(tab) {
   renderActiveAdminTab(tab);
 }
 
+
 function switchAdminTab(tab) {
+  if (ADMIN_TAB === 'settle' && tab !== 'settle' && SETTLE_DIRTY) {
+    if (!confirm('정산 화면에서 수정한 내용이 아직 저장되지 않았습니다.\n임시저장하지 않고 다른 탭으로 이동할까요?')) {
+      return;
+    }
+    SETTLE_DIRTY = false;
+  }
   ADMIN_TAB = tab;
   if (!STATE || !STATE.user || STATE.user.role !== 'admin') {
     showAdminTabPanel(tab);
@@ -4700,6 +5068,10 @@ function getDayRecordForDate_(dateStr, sid) {
   if (DAY_CACHE && DAY_CACHE[dateStr] && DAY_CACHE[dateStr].dayRecords && DAY_CACHE[dateStr].dayRecords[sid]) {
     return DAY_CACHE[dateStr].dayRecords[sid];
   }
+
+  if (typeof EXTRA_DAY_RECORDS !== 'undefined' && EXTRA_DAY_RECORDS[dateStr] && EXTRA_DAY_RECORDS[dateStr][sid]) {
+    return EXTRA_DAY_RECORDS[dateStr][sid];
+  }
   return null;
 }
 
@@ -5721,16 +6093,35 @@ function renderConfirmedSettlementSummary() {
     </div>`;
 }
 
+
+let PREV_SETTLE_MONTH = '';
 function shiftSettleMonth(delta) {
+  if (SETTLE_DIRTY) {
+    if (!confirm('정산 화면에서 수정한 내용이 아직 저장되지 않았습니다.\n임시저장하지 않고 월을 변경할까요?')) {
+      return;
+    }
+    SETTLE_DIRTY = false;
+  }
   const el = document.getElementById('settle-month');
   const cur = el.value || (STATE && STATE.today ? STATE.today.slice(0, 7) : '2026-12');
   const [y, m] = cur.split('-').map(Number);
   const dt = new Date(y, m - 1 + delta, 1);
   el.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+  PREV_SETTLE_MONTH = el.value;
   onSettleMonthChanged();
 }
 
+
 function onSettleMonthChanged() {
+  const el = document.getElementById('settle-month');
+  if (SETTLE_DIRTY) {
+    if (!confirm('정산 화면에서 수정한 내용이 아직 저장되지 않았습니다.\n임시저장하지 않고 월을 변경할까요?')) {
+      if (el && PREV_SETTLE_MONTH) el.value = PREV_SETTLE_MONTH;
+      return;
+    }
+    SETTLE_DIRTY = false;
+  }
+  if (el && el.value) PREV_SETTLE_MONTH = el.value;
   renderSettleTeacherChips();
 
   renderConfirmedSettlementSummary();
@@ -5959,13 +6350,14 @@ function updateSettleHourly(field, val) {
 }
 
 
+
 function buildSettlementSavePayload_() {
   const r = LAST_SETTLE_DATA;
   const ym = (document.getElementById('settle-month') && document.getElementById('settle-month').value) || (r.endDate ? r.endDate.slice(0, 7) : '');
   const settledPageIds = [];
   (r.students || []).forEach(s => {
     (s.logs || []).forEach(l => {
-      if (l && l.pageId) settledPageIds.push(l.pageId);
+      if (l && l.pageId && (Number(l.amount) > 0 || Number(l.baseAmount) > 0)) settledPageIds.push(l.pageId);
     });
   });
   return Object.assign({}, r, { ym, taxableAmount: r.grossAmount, settledPageIds });
@@ -6253,6 +6645,18 @@ function removeManualLessonLog(stuIdx, logIdx) {
 }
 
 
+
+let SETTLE_LOG_SEQ = 0;
+function openSettlementTeacherModalByKey(key) {
+  const item = SETTLE_LOG_STORE[key];
+  if (!item) return;
+  openSettlementTeacherModal(item.pageId, item.stuName, item.currentTeacher, item.isOverridden);
+}
+function quickBringSettlementLogByKey(key) {
+  const item = SETTLE_LOG_STORE[key];
+  if (!item) return;
+  quickBringSettlementLog(item.pageId, item.targetTeacher, item.stuName);
+}
 function openSettlementTeacherModal(pageId, stuName, currentTeacher, isOverridden) {
   if (!pageId) return;
   document.getElementById('mst-page-id').value = pageId;
@@ -6304,7 +6708,10 @@ function applySettlementTeacherOverride_(pageId, teacherName, successMsg) {
   });
 }
 
+
 function renderSettlementResult(res) {
+  SETTLE_LOG_STORE = {};
+  SETTLE_LOG_SEQ = 0;
   const wrap = document.getElementById('settle-result');
   if (!res) { wrap.innerHTML = ''; return; }
 
@@ -6505,7 +6912,9 @@ function renderSettlementResult(res) {
         }
 
         if (l.pageId) {
-          presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:#1d4ed8; border-color:#bfdbfe;" onclick="openSettlementTeacherModal('${esc(l.pageId)}', '${esc(s.name)}', '${esc(l.assignedTeacher || s.teacher || '')}', ${l.isOverridden ? 'true' : 'false'})">👤 귀속변경</button>`);
+          const k = ++SETTLE_LOG_SEQ;
+          SETTLE_LOG_STORE[k] = { pageId: l.pageId, stuName: s.name, currentTeacher: l.assignedTeacher || s.teacher || '', isOverridden: Boolean(l.isOverridden) };
+          presetBtns.push(`<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:#1d4ed8; border-color:#bfdbfe;" onclick="openSettlementTeacherModalByKey(${k})">👤 귀속변경</button>`);
         }
 
         if (l.isManual) {
@@ -6613,9 +7022,12 @@ function renderSettlementResult(res) {
           const pTag = item.prepayTotal > 1 ? ` <span class="badge badge-blue" style="font-size:10px;">선납 ${item.prepayIndex}/${item.prepayTotal}</span>` : '';
           const dTag = item.isDiffPay ? ` <span class="badge badge-purple" style="font-size:10px;">차액결제</span>` : '';
           const chgTag = item.teacherChangeInfo ? ` <span class="badge badge-orange" style="font-size:10px;">${esc(item.teacherChangeInfo)}</span>` : '';
-          const bringBtn = targetTeacherForBring
-            ? `<button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:3px 8px; font-size:11px; white-space:nowrap;" onclick="quickBringSettlementLog('${esc(item.pageId)}', '${esc(targetTeacherForBring)}', '${esc(item.studentName)}')">← ${esc(targetTeacherForBring)}로 가져오기</button>`
-            : '';
+          let bringBtn = '';
+          if (targetTeacherForBring && item.pageId) {
+            const k = ++SETTLE_LOG_SEQ;
+            SETTLE_LOG_STORE[k] = { pageId: item.pageId, targetTeacher: targetTeacherForBring, stuName: item.studentName };
+            bringBtn = `<button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:3px 8px; font-size:11px; white-space:nowrap;" onclick="quickBringSettlementLogByKey(${k})">← ${esc(targetTeacherForBring)}로 가져오기</button>`;
+          }
           return `<div class="pay-edit-row">
 
             <div class="pay-edit-info">
@@ -7120,103 +7532,139 @@ function jumpToAdminAttDate(dateStr, sid) {
   reloadWithDate(dateStr, 'att');
 }
 
+
+
 function openHistory(sid) {
+  const cached = HIST_CACHE[sid];
+  if (cached && (Date.now() - cached.ts) < 30000) {
+    renderHistoryModal_(cached.data);
+    return;
+  }
   runAfterQueue(() => {
     showLoad(true);
     gasRun()
       .withSuccessHandler(res => {
         showLoad(false);
-        const s = res.student;
-        const isAdmin = STATE && STATE.user && STATE.user.role === 'admin';
-        document.getElementById('mh-title').textContent = `📋 ${s.name}`;
-
-        const pendingItems = normalizePendingList(
-          res.pendingSchedules || (STATE && STATE.pendingSchedulesByStu && STATE.pendingSchedulesByStu[s.id]) || []
-        );
-        let pendingHtml = '';
-        if (pendingItems.length > 0) {
-          const totalPendingCr = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
-          const pendingLines = pendingItems.map(it => {
-            const crTxt = it.credits !== 1 ? ` (${it.credits}회)` : '';
-            const rBadge = roundBadge(s, {
-              mode: 'schedule',
-              targetDate: it.date,
-              credits: it.credits,
-              pendingItems: pendingItems
-            });
-            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 0;">
-              <span>• <b>${esc(fmtMD(it.date))}</b>${crTxt}</span>
-              <span>${rBadge}</span>
-            </div>`;
-          }).join('');
-          pendingHtml = `
-            <div class="hint-box" style="margin-bottom:12px;">
-              <div style="font-weight:700; margin-bottom:4px;">📅 미체크 예정 배정 (${pendingItems.length}건 · 총 ${totalPendingCr}회)</div>
-              ${pendingLines}
-            </div>`;
-        }
-        let html = `
-          <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <span class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${s.monthlyFee > 0 ? ' · 월 ' + fmtWon(s.monthlyFee) : ''}${s.expiryDate ? ` · 기한 ~${s.expiryDate.slice(5)}${extReasonText(s)}` : ''}</span>
-            <div class="badge-stack" style="flex-shrink:0;">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
-
-          </div>
-          ${pendingHtml}
-          <div style="font-weight:700; margin:10px 0 6px;">📅 날짜별 출석 기록 (${res.attendance.length}건)</div>`;
-
-        html += !res.attendance.length
-          ? '<div class="empty" style="padding:12px;">아직 출석 기록이 없습니다.</div>'
-          : res.attendance.map(a => {
-              let roundBadgeHtml = '';
-              if (a.roundLabel) {
-                let rCls = 'badge-blue';
-                if (a.isUnpaid) rCls = 'badge-red';
-                else if (a.isCycleEnd) rCls = 'badge-purple';
-                else if (a.deduct <= 0) rCls = 'badge-green';
-                roundBadgeHtml = `<span class="badge ${rCls}" style="margin-left:4px;">${esc(a.roundLabel)}</span>`;
-              }
-              return `
-                <div class="hist-row">
-                  <div>
-                    <div><b>${a.date} (${getWeekdayKor(a.date)})</b> · ${esc(a.status)}${roundBadgeHtml}</div>
-                    ${a.memo ? `<div class="stu-meta">${esc(a.memo)}</div>` : ''}
-                  </div>
-                  <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-                    <span class="badge ${a.deduct > 0 ? 'badge-gray' : 'badge-green'}">${a.deduct > 0 ? '-' + a.deduct + '회' : '미차감'}</span>
-                    ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="jumpToAdminAttDate('${esc(a.date)}', '${esc(s.id)}')">변경</button>` : ''}
-                    ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="removeAttendance('${esc(s.id)}', '${esc(a.date)}')">취소</button>` : ''}
-                  </div>
-                </div>`;
-            }).join('');
-
-        html += `<div style="font-weight:700; margin:16px 0 6px;">💳 결제(회차 충전) 기록 (${res.charges.length}건)</div>`;
-        html += !res.charges.length
-          ? `<div class="empty" style="padding:12px;">충전 기록 없음 (초기 잔여: ${s.initCredits}회)</div>`
-
-          : res.charges.map((c, cIdx) => {
-
-              const notionBadge = c.notionLedgerId ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">노션</span> ' : '';
-              const adminBtns = (isAdmin && c.recordId)
-                ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="editChargeRecordUI('${esc(s.id)}', '${esc(c.recordId)}', ${Number(c.amount) || 0}, '${esc(c.memo || '')}', ${c.notionLedgerId ? 'true' : 'false'})">수정</button>
-                   <button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="cancelChargeRecordUI('${esc(s.id)}', '${esc(c.recordId)}', ${Number(c.amount) || 0}, ${c.notionLedgerId ? 'true' : 'false'})">취소</button>`
-                : '';
-              return `
-              <div class="hist-row">
-                <div style="min-width:0;"><b>${esc(c.date)}</b> ${notionBadge}${c.memo ? '· ' + esc(c.memo) : ''}</div>
-                <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-                  <span class="badge ${c.amount > 0 ? 'badge-green' : (c.amount < 0 ? 'badge-red' : 'badge-gray')}">${c.amount > 0 ? '+' + c.amount : c.amount}회</span>
-                  ${adminBtns}
-                </div>
-              </div>`;
-            }).join('');
-
-        document.getElementById('mh-body').innerHTML = html;
-        document.getElementById('modal-hist').classList.add('open');
+        HIST_CACHE[sid] = { ts: Date.now(), data: res };
+        renderHistoryModal_(res);
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
       .getStudentHistory(AUTH, sid);
   });
 }
+
+function renderHistoryModal_(res) {
+  const s = res.student;
+  const isAdmin = STATE && STATE.user && STATE.user.role === 'admin';
+  document.getElementById('mh-title').textContent = `📋 ${s.name}`;
+
+  const pendingItems = normalizePendingList(
+    res.pendingSchedules || (STATE && STATE.pendingSchedulesByStu && STATE.pendingSchedulesByStu[s.id]) || []
+  );
+  let pendingHtml = '';
+  if (pendingItems.length > 0) {
+    const totalPendingCr = pendingItems.reduce((sum, it) => round1(sum + it.credits), 0);
+    const pendingLines = pendingItems.map(it => {
+      const crTxt = it.credits !== 1 ? ` (${it.credits}회)` : '';
+      const rBadge = roundBadge(s, {
+        mode: 'schedule',
+        targetDate: it.date,
+        credits: it.credits,
+        pendingItems: pendingItems
+      });
+      return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 0;">
+        <span>• <b>${esc(fmtMD(it.date))}</b>${crTxt}</span>
+        <span>${rBadge}</span>
+      </div>`;
+    }).join('');
+    pendingHtml = `
+      <div class="hint-box" style="margin-bottom:12px;">
+        <div style="font-weight:700; margin-bottom:4px;">📅 미체크 예정 배정 (${pendingItems.length}건 · 총 ${totalPendingCr}회)</div>
+        ${pendingLines}
+      </div>`;
+  }
+  const feePart = (isAdmin && s.monthlyFee > 0) ? ' · 월 ' + fmtWon(s.monthlyFee) : '';
+  let html = `
+    <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <span class="stu-meta">담당: ${esc(s.teacher)} · 기본 ${s.defaultCredits}회${feePart}${s.expiryDate ? ` · 기한 ~${s.expiryDate.slice(5)}${extReasonText(s)}` : ''}</span>
+      <div class="badge-stack" style="flex-shrink:0;">${roundBadge(s, { mode: 'status' })}${remainBadge(s.remaining, s.status)}</div>
+
+    </div>
+    ${pendingHtml}
+    <div style="font-weight:700; margin:10px 0 6px;">📅 날짜별 출석 기록 (${res.attendance.length}건)</div>`;
+
+  html += !res.attendance.length
+    ? '<div class="empty" style="padding:12px;">아직 출석 기록이 없습니다.</div>'
+    : res.attendance.map(a => {
+        let roundBadgeHtml = '';
+        if (a.roundLabel) {
+          let rCls = 'badge-blue';
+          if (a.isUnpaid) rCls = 'badge-red';
+          else if (a.isCycleEnd) rCls = 'badge-purple';
+          else if (a.deduct <= 0) rCls = 'badge-green';
+          roundBadgeHtml = `<span class="badge ${rCls}" style="margin-left:4px;">${esc(a.roundLabel)}</span>`;
+        }
+        return `
+          <div class="hist-row">
+            <div>
+              <div><b>${a.date} (${getWeekdayKor(a.date)})</b> · ${esc(a.status)}${roundBadgeHtml}</div>
+              ${a.memo ? `<div class="stu-meta">${esc(a.memo)}</div>` : ''}
+            </div>
+            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+              <span class="badge ${a.deduct > 0 ? 'badge-gray' : 'badge-green'}">${a.deduct > 0 ? '-' + a.deduct + '회' : '미차감'}</span>
+              ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="jumpToAdminAttDate('${esc(a.date)}', '${esc(s.id)}')">변경</button>` : ''}
+              ${isAdmin ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="removeAttendance('${esc(s.id)}', '${esc(a.date)}')">취소</button>` : ''}
+            </div>
+          </div>`;
+      }).join('');
+
+  if (isAdmin) {
+    const charges = Array.isArray(res.charges) ? res.charges : [];
+    HIST_CHARGES_STORE = charges.map(c => ({
+      sid: s.id,
+      recordId: c.recordId,
+      amount: Number(c.amount) || 0,
+      memo: c.memo || '',
+      isNotionLinked: Boolean(c.notionLedgerId)
+    }));
+    html += `<div style="font-weight:700; margin:16px 0 6px;">💳 결제(회차 충전) 기록 (${charges.length}건)</div>`;
+    html += !charges.length
+      ? `<div class="empty" style="padding:12px;">충전 기록 없음 (초기 잔여: ${s.initCredits}회)</div>`
+      : charges.map((c, cIdx) => {
+          const notionBadge = c.notionLedgerId ? '<span class="badge badge-blue" style="font-size:10px; padding:1px 5px;">노션</span> ' : '';
+          const adminBtns = c.recordId
+            ? `<button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px;" onclick="editChargeRecordByIdx(${cIdx})">수정</button>
+               <button class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="cancelChargeRecordByIdx(${cIdx})">취소</button>`
+            : '';
+          return `
+          <div class="hist-row">
+            <div style="min-width:0;"><b>${esc(c.date)}</b> ${notionBadge}${c.memo ? '· ' + esc(c.memo) : ''}</div>
+            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+              <span class="badge ${c.amount > 0 ? 'badge-green' : (c.amount < 0 ? 'badge-red' : 'badge-gray')}">${c.amount > 0 ? '+' + c.amount : c.amount}회</span>
+              ${adminBtns}
+            </div>
+          </div>`;
+        }).join('');
+  } else {
+    HIST_CHARGES_STORE = [];
+  }
+
+  document.getElementById('mh-body').innerHTML = html;
+  document.getElementById('modal-hist').classList.add('open');
+}
+
+function editChargeRecordByIdx(idx) {
+  const item = HIST_CHARGES_STORE[idx];
+  if (!item) return;
+  editChargeRecordUI(item.sid, item.recordId, item.amount, item.memo, item.isNotionLinked);
+}
+
+function cancelChargeRecordByIdx(idx) {
+  const item = HIST_CHARGES_STORE[idx];
+  if (!item) return;
+  cancelChargeRecordUI(item.sid, item.recordId, item.amount, item.isNotionLinked);
+}
+
 
 
 function editChargeRecordUI(sid, recordId, curAmt, curMemo, isNotionLinked) {
@@ -7233,6 +7681,7 @@ function editChargeRecordUI(sid, recordId, curAmt, curMemo, isNotionLinked) {
     gasRun()
       .withSuccessHandler(res => {
         showLoad(false);
+        delete HIST_CACHE[sid];
         applyServerState(res);
         toast(`충전 회차가 ${rounded}회로 수정되었습니다.`);
         renderApp();
@@ -7242,6 +7691,7 @@ function editChargeRecordUI(sid, recordId, curAmt, curMemo, isNotionLinked) {
       .updateChargeRecord(AUTH, { recordId, studentId: sid, amount: rounded }, STATE.targetDate);
   });
 }
+
 
 function cancelChargeRecordUI(sid, recordId, curAmt, isNotionLinked) {
   const stu = (STATE && STATE.students || []).find(s => s.id === sid);
@@ -7255,6 +7705,7 @@ function cancelChargeRecordUI(sid, recordId, curAmt, isNotionLinked) {
     gasRun()
       .withSuccessHandler(res => {
         showLoad(false);
+        delete HIST_CACHE[sid];
         applyServerState(res);
         toast(res && res.cancelMode === 'zeroed' ? '노션 연동 기록을 0회로 무효화했습니다.' : '결제 기록을 삭제했습니다.');
         renderApp();
@@ -7265,13 +7716,14 @@ function cancelChargeRecordUI(sid, recordId, curAmt, isNotionLinked) {
   });
 }
 
+
 function quickCharge(sid, amt) {
   const stu = STATE.students.find(s => s.id === sid);
   if (!confirm(`[${stu.name}] 수납 완료 처리(+${amt}회 충전) 하시겠습니까?`)) return;
   runAfterQueue(() => {
     showLoad(true);
     gasRun()
-      .withSuccessHandler(res => { showLoad(false); applyServerState(res); toast(`+${amt}회 충전 완료!`); renderApp(); })
+      .withSuccessHandler(res => { showLoad(false); delete HIST_CACHE[sid]; applyServerState(res); toast(`+${amt}회 충전 완료!`); renderApp(); })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
       .chargeCredits(AUTH, { studentId: sid, amount: amt, payDate: STATE.today, memo: '빠른 수납 충전' }, STATE.targetDate);
   });
@@ -7358,6 +7810,7 @@ function setChargeModalMode(mode) {
   }
 }
 
+
 function submitCharge() {
 
   const rawVal = Number(document.getElementById('mc-amount').value);
@@ -7368,8 +7821,9 @@ function submitCharge() {
 
   const finalAmount = CHARGE_MODAL_MODE === 'deduct' ? -Math.abs(round1(rawVal)) : Math.abs(round1(rawVal));
   const dismissAlertId = CHARGE_DISMISS_ALERT_ID || '';
+  const targetSid = CHARGE_TARGET_ID;
   if (CHARGE_MODAL_MODE === 'deduct') {
-    const stu = (STATE && STATE.students || []).find(s => s.id === CHARGE_TARGET_ID);
+    const stu = (STATE && STATE.students || []).find(s => s.id === targetSid);
     if (!confirm(`[${stu ? stu.name : ''}] 잔여 회차에서 ${Math.abs(finalAmount)}회를 차감(${finalAmount}회)하시겠습니까?`)) return;
   }
   closeModal('modal-charge');
@@ -7383,15 +7837,17 @@ function submitCharge() {
       .withSuccessHandler(res => {
 
         showLoad(false);
+        delete HIST_CACHE[targetSid];
         applyServerState(res);
         toast(finalAmount < 0 ? `${Math.abs(finalAmount)}회 차감 완료!` : `+${finalAmount}회 충전 완료!`);
         renderApp();
       })
       .withFailureHandler(err => { showLoad(false); alert(err.message); })
 
-      .chargeCredits(AUTH, { studentId: CHARGE_TARGET_ID, amount: finalAmount, payDate, memo, dismissAlertId }, STATE.targetDate);
+      .chargeCredits(AUTH, { studentId: targetSid, amount: finalAmount, payDate, memo, dismissAlertId }, STATE.targetDate);
   });
 }
+
 
 function openAddStudentModal() {
   document.getElementById('ns-name').value = '';
