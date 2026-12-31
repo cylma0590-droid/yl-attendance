@@ -5530,17 +5530,35 @@ function renderScheduleList() {
         if (!crOptions.includes(cr)) crOptions.push(cr);
         crOptions.sort((a, b) => a - b);
 
+
         return `
-          <div class="sched-done-item">
-            <div style="min-width:0;">
-              <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
-              <div class="stu-meta">${esc(s.teacher || '미지정')} · 요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
+
+          <div class="sched-done-item" style="display:block;">
+
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+
+              <div style="min-width:0;">
+
+                <div style="font-weight:700; font-size:14px;">${esc(s.name)} ${prepaidTag} ${schedEndTag} ${statusBadge(s.status)} ${recTag}</div>
+
+                <div class="stu-meta">${esc(s.teacher || '미지정')} · 요일: ${esc(s.days || '미지정')}${prepaidMeta}</div>
+
+              </div>
+
+              <div class="badge-stack" style="flex-shrink:0;">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
+
             </div>
-            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+
+            <div style="display:flex; justify-content:flex-end; align-items:center; gap:6px; margin-top:7px;">
+
               <select class="sched-cr-sel ${cr !== 1 ? 'non-default' : ''}" title="예정 회차" onchange="changeScheduledCredits('${esc(s.id)}', this.value)">
+
                 ${crOptions.map(v => `<option value="${v}" ${v === cr ? 'selected' : ''}>${v}회</option>`).join('')}
+
               </select>
-              <div class="badge-stack">${roundBadge(s, schedRoundOpts)}${remainBadge(s.remaining, s.status)}</div>
+
+              <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px; font-size:12px; white-space:nowrap;" onclick="openHistory('${esc(s.id)}')">📋 출석부</button>
+
               <button class="btn-x" title="배정 취소" onclick="removeScheduledOne('${esc(s.id)}')">✕</button>
             </div>
           </div>`;
@@ -5908,6 +5926,17 @@ function isSheetBasedMonthForTeacher(teacherName, ym) {
   return isEarlyAuto ? (targetYm <= '2026-11') : (targetYm <= '2026-12');
 }
 
+
+function normalizePayDayClient(val) {
+  const s = String(val == null ? '' : val).trim();
+  if (!s) return '';
+  if (s === '말일') return '말일';
+  const m = s.match(/^(\d{1,2})일?$/);
+  if (!m) return '';
+  const n = Number(m[1]);
+  return (Number.isInteger(n) && n >= 1 && n <= 31) ? String(n) : '';
+}
+
 function getTeacherSettleList() {
   const byBase = new Map();
   (STATE.staffList || [])
@@ -5915,8 +5944,10 @@ function getTeacherSettleList() {
     .forEach(item => {
       const baseKey = compactName(stripRetiredTeacher(item.name)) || compactName(item.name);
 
-      const settleDay = String(item.settleDay || '').trim();
-      const payDay = String(item.payDay || '').trim();
+
+      const settleDay = normalizePayDayClient(item.settleDay);
+
+      const payDay = normalizePayDayClient(item.payDay);
       const effectivePayDay = payDay || settleDay;
       const rate = Number(item.settleRate) > 0 ? Number(item.settleRate) : getDefaultSettleRate(settleDay);
       byBase.set(baseKey, {
@@ -6113,7 +6144,8 @@ function renderSettleDetailNav_() {
 
     const ep = t.effectivePayDay || t.settleDay || '';
     const dayTxt = ep ? (ep === '말일' ? '말일' : ep + '일') : '미설정';
-    const cutoffHint = (t.payDay && t.settleDay && t.payDay !== t.settleDay) ? `(${t.settleDay}일마감)` : '';
+
+    const cutoffHint = (t.payDay && t.settleDay && t.payDay !== t.settleDay) ? `(${t.settleDay === '말일' ? '말일' : t.settleDay + '일'}마감)` : '';
 
     return `<option value="${esc(t.name)}" ${ACTIVE_SETTLE_TEACHER === t.name ? 'selected' : ''}>[${esc(dayTxt)}] ${esc(t.name)}${esc(cutoffHint)}</option>`;
   };
@@ -6303,7 +6335,8 @@ function openWithholdingModal() {
     .filter(x => x.ym === ym && x.applyTax)
 
     .map(x => {
-      const resolvedPayDay = teacherPayDayMap[compactName(stripRetiredTeacher(x.teacher))] || x.payDay || '';
+
+      const resolvedPayDay = teacherPayDayMap[compactName(stripRetiredTeacher(x.teacher))] || normalizePayDayClient(x.payDay) || '';
       return Object.assign({}, x, { payDay: resolvedPayDay });
     })
     .sort((a, b) => (getPayDaySortOrder(a.payDay) - getPayDaySortOrder(b.payDay)) || a.teacher.localeCompare(b.teacher, 'ko'));
@@ -6364,7 +6397,8 @@ function copyConfirmedWithholdingSummary(ym) {
     .filter(x => x.ym === ym && x.applyTax)
 
     .map(x => {
-      const resolvedPayDay = teacherPayDayMap[compactName(stripRetiredTeacher(x.teacher))] || x.payDay || '';
+
+      const resolvedPayDay = teacherPayDayMap[compactName(stripRetiredTeacher(x.teacher))] || normalizePayDayClient(x.payDay) || '';
       return Object.assign({}, x, { payDay: resolvedPayDay });
     })
     .sort((a, b) => (getPayDaySortOrder(a.payDay) - getPayDaySortOrder(b.payDay)) || a.teacher.localeCompare(b.teacher, 'ko'));
@@ -6460,7 +6494,8 @@ function renderConfirmedSettlementSummary() {
       const rateTag = t.settleType === '고정급' ? '고정급' : `${t.settleRate}%`;
       const taxHint = t.applyTax ? '·3.3%' : '';
 
-      const cutoffHint = (t.payDay && t.settleDay && t.payDay !== t.settleDay) ? `${t.settleDay}일마감 · ` : '';
+
+      const cutoffHint = (t.payDay && t.settleDay && t.payDay !== t.settleDay) ? `${t.settleDay === '말일' ? '말일' : t.settleDay + '일'}마감 · ` : '';
       const isSheetMode = isSheetBasedMonthForTeacher(t.name, ym);
 
       if (cRec) {
@@ -7520,7 +7555,10 @@ function renderStaffList() {
       const satRate = Number(item.satHourlyRate) || 0;
       const satTag = satRate > 0 ? ' · 토요시급' : '';
 
-      const payDayNote = (item.payDay && item.payDay !== item.settleDay) ? ` → ${item.payDay === '말일' ? '말일' : item.payDay + '일'}지급` : '';
+
+      const normPayDay = normalizePayDayClient(item.payDay);
+
+      const payDayNote = (normPayDay && normPayDay !== item.settleDay) ? ` → ${normPayDay === '말일' ? '말일' : normPayDay + '일'}지급` : '';
 
       if (stType === '고정급') settleBadge = `<span class="badge badge-purple">고정급 · 월 ${fmtWon(fixedSal)}${payDayNote}${taxTag}</span>`;
 
@@ -7611,7 +7649,8 @@ function openEditStaffModal(rowNum) {
   document.getElementById('ms-pin').value = item.pin || '';
   document.getElementById('ms-settle-day').value = item.settleDay || '';
 
-  if (document.getElementById('ms-pay-day')) document.getElementById('ms-pay-day').value = item.payDay || '';
+
+  if (document.getElementById('ms-pay-day')) document.getElementById('ms-pay-day').value = normalizePayDayClient(item.payDay);
   document.getElementById('ms-settle-rate').value = item.settleRate || getDefaultSettleRate(item.settleDay);
 
   document.getElementById('ms-apply-tax').checked = Boolean(item.applyTax);
