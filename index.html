@@ -7213,22 +7213,72 @@ function toggleSettleEdit(sid) {
   else SETTLE_EDIT_SIDS.add(sid);
   renderSettlementResult(LAST_SETTLE_DATA);
 }
-function updateLessonLogUnitPrice(stuIdx, logIdx, rawVal) {
+
+function getLessonRateForStudent(res, stu, log) {
+  const r = Number((log && log.rate) || (stu && stu.settleRate) || (res && res.settleRate) || 50);
+  return r > 0 ? r : 50;
+}
+function calcLessonUnitPriceFromFee(monthlyFee, defaultCredits, rate) {
+  const fee = Math.max(0, Math.round(Number(monthlyFee) || 0));
+  const def = (Number(defaultCredits) > 0) ? round1(defaultCredits) : 4;
+  const rt = (Number(rate) > 0) ? Number(rate) : 50;
+  return (fee > 0 && def > 0) ? Math.round((fee * (rt / 100)) / def) : 0;
+}
+function getLessonLogBaseFee(res, stu, log) {
+  if (log && log.monthlyFee != null && log.monthlyFee !== '') {
+    return Math.max(0, Math.round(Number(log.monthlyFee) || 0));
+  }
+  const def = (stu && Number(stu.defaultCredits) > 0) ? round1(stu.defaultCredits) : 4;
+  const rt = getLessonRateForStudent(res, stu, log);
+  const u = Math.max(0, Math.round(Number(log && log.unitPrice) || 0));
+  const stuFee = Math.max(0, Math.round(Number(stu && stu.monthlyFee) || 0));
+  const expectedU = calcLessonUnitPriceFromFee(stuFee, def, rt);
+  if (stuFee > 0 && Math.abs(expectedU - u) <= 1) return stuFee;
+  return (u > 0 && rt > 0 && def > 0) ? Math.round((u * def) / (rt / 100)) : stuFee;
+}
+function previewLessonStudentFee(stuIdx, rawVal) {
+  const previewEl = document.getElementById('batch-fee-preview-' + stuIdx);
+  if (!previewEl || !LAST_SETTLE_DATA || !LAST_SETTLE_DATA.students[stuIdx]) return;
+  const stu = LAST_SETTLE_DATA.students[stuIdx];
+  const fee = Math.max(0, Math.round(Number(String(rawVal || '').replace(/,/g, '')) || 0));
+  const def = (Number(stu.defaultCredits) > 0) ? round1(stu.defaultCredits) : 4;
+  const rt = getLessonRateForStudent(LAST_SETTLE_DATA, stu, null);
+  const unitP = calcLessonUnitPriceFromFee(fee, def, rt);
+  previewEl.textContent = `${fmtWon(fee)} × ${rt}% ÷ ${def}회 = 1회 ${fmtWon(unitP)}`;
+}
+function updateLessonLogBaseFee(stuIdx, logIdx, rawVal) {
   if (!LAST_SETTLE_DATA || !LAST_SETTLE_DATA.students[stuIdx]) return;
-  const log = LAST_SETTLE_DATA.students[stuIdx].logs[logIdx];
+  const stu = LAST_SETTLE_DATA.students[stuIdx];
+  const log = stu.logs[logIdx];
   if (!log) return;
-  log.unitPrice = Math.max(0, Math.round(Number(String(rawVal || '').replace(/,/g, '')) || 0));
+  const fee = Math.max(0, Math.round(Number(String(rawVal || '').replace(/,/g, '')) || 0));
+  const def = (Number(stu.defaultCredits) > 0) ? round1(stu.defaultCredits) : 4;
+  const rt = getLessonRateForStudent(LAST_SETTLE_DATA, stu, log);
+  log.monthlyFee = fee;
+  log.rate = rt;
+  log.unitPrice = calcLessonUnitPriceFromFee(fee, def, rt);
   log.edited = true; SETTLE_DIRTY = true; recalcSettlementTotals(); renderSettlementResult(LAST_SETTLE_DATA);
 }
-function applyLessonStudentUnitPrice(stuIdx) {
-  const inputEl = document.getElementById('batch-unit-' + stuIdx);
+
+function applyLessonStudentMonthlyFee(stuIdx) {
+  const inputEl = document.getElementById('batch-fee-' + stuIdx);
   if (!inputEl || !LAST_SETTLE_DATA || !LAST_SETTLE_DATA.students[stuIdx]) return;
-  const val = Math.max(0, Math.round(Number(String(inputEl.value || '').replace(/,/g, '')) || 0));
+  const fee = Math.max(0, Math.round(Number(String(inputEl.value || '').replace(/,/g, '')) || 0));
   const stu = LAST_SETTLE_DATA.students[stuIdx];
-  stu.unitPrice = val;
-  (stu.logs || []).forEach(l => { if (l.deduct > 0) { l.unitPrice = val; l.edited = true; } });
+  const def = (Number(stu.defaultCredits) > 0) ? round1(stu.defaultCredits) : 4;
+  const rt = getLessonRateForStudent(LAST_SETTLE_DATA, stu, null);
+  stu.monthlyFee = fee;
+  stu.unitPrice = calcLessonUnitPriceFromFee(fee, def, rt);
+  (stu.logs || []).forEach(l => {
+    if (l.deduct > 0) {
+      const lRt = getLessonRateForStudent(LAST_SETTLE_DATA, stu, l);
+      l.monthlyFee = fee;
+      l.rate = lRt;
+      l.unitPrice = calcLessonUnitPriceFromFee(fee, def, lRt);
+      l.edited = true;
+    }
+  });
   SETTLE_DIRTY = true; recalcSettlementTotals(); renderSettlementResult(LAST_SETTLE_DATA);
-  toast(`[${stu.name}] 1회 단가 ${fmtWon(val)} 일괄 적용`);
 }
 function updateTuitionLogBase(stuIdx, logIdx, rawVal) {
   if (!LAST_SETTLE_DATA || !LAST_SETTLE_DATA.students[stuIdx]) return;
@@ -7274,10 +7324,14 @@ function removeManualTuitionLog(stuIdx, logIdx) {
 function addManualLessonLog(stuIdx) {
   if (!LAST_SETTLE_DATA || !LAST_SETTLE_DATA.students[stuIdx]) return;
   const r = LAST_SETTLE_DATA, s = r.students[stuIdx];
-  const uPrice = Math.max(0, Math.round(Number(s.unitPrice) || 0));
+
+  const def = (Number(s.defaultCredits) > 0) ? round1(s.defaultCredits) : 4;
+  const rt = getLessonRateForStudent(r, s, null);
+  const baseFee = Math.max(0, Math.round(Number(s.monthlyFee) || 0));
+  const uPrice = baseFee > 0 ? calcLessonUnitPriceFromFee(baseFee, def, rt) : Math.max(0, Math.round(Number(s.unitPrice) || 0));
   const dt = r.endDate || (STATE && STATE.today) || getLocalTodayKST();
   if (!Array.isArray(s.logs)) s.logs = [];
-  s.logs.push({ date: dt, status: '직접추가', deduct: 1, memo: '정산 직접 추가', unitPrice: uPrice, amount: uPrice, isManual: true });
+  s.logs.push({ date: dt, status: '직접추가', deduct: 1, memo: '정산 직접 추가', monthlyFee: baseFee, rate: rt, unitPrice: uPrice, amount: uPrice, isManual: true });
   SETTLE_EDIT_SIDS.add(s.id); SETTLE_DIRTY = true; recalcSettlementTotals(); renderSettlementResult(LAST_SETTLE_DATA);
   toast(`[${s.name}] 수업 1회 직접 추가`);
 }
@@ -7610,14 +7664,28 @@ function renderSettlementResult(res) {
   html += activeLessonStudents.map(({ s, sIdx }) => {
     const isEditing = SETTLE_EDIT_SIDS.has(s.id);
     const feeMissingWarn = (s.credits > 0 && s.monthlyFee <= 0 && s.totalAmount <= 0) ? '<span class="badge badge-red">수강료 미입력</span>' : '';
-    const batchEditHtml = isEditing ? `<div class="pay-batch-box"><span>1회 단가 일괄 변경</span><div style="display:flex; align-items:center; gap:4px;"><input id="batch-unit-${sIdx}" type="number" step="500" class="pay-input" value="${s.unitPrice || 0}"><button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:4px 8px;" onclick="applyLessonStudentUnitPrice(${sIdx})">적용</button></div></div>` : '';
+
+    const defCr = (Number(s.defaultCredits) > 0) ? round1(s.defaultCredits) : 4;
+    const stuRate = getLessonRateForStudent(res, s, null);
+    const activeLogs = (s.logs || []).filter(l => l.deduct > 0);
+    const distinctFees = Array.from(new Set(activeLogs.map(l => getLessonLogBaseFee(res, s, l))));
+    const displayStuFee = distinctFees.length === 1 ? distinctFees[0] : Math.max(0, Math.round(Number(s.monthlyFee) || 0));
+    const displayUnit = distinctFees.length === 1 ? (activeLogs[0].unitPrice || 0) : (s.unitPrice || 0);
+    const stuMetaLine = distinctFees.length > 1
+      ? `${s.credits}회 · 기준 수강료 개별적용 (${defCr}회)`
+      : `${s.credits}회 · 기준 ${fmtWon(displayStuFee)}(${defCr}회) · 단가 ${fmtWon(displayUnit)}`;
+    const batchPreviewUnit = calcLessonUnitPriceFromFee(s.monthlyFee || 0, defCr, stuRate);
+
+    const batchEditHtml = isEditing ? `<div class="pay-batch-box"><span>기준 수강료 일괄 변경</span><div style="display:flex; align-items:center; gap:4px;"><input id="batch-fee-${sIdx}" type="number" step="1000" class="pay-input" value="${s.monthlyFee || 0}" oninput="previewLessonStudentFee(${sIdx}, this.value)"><button type="button" class="btn btn-primary btn-sm" style="width:auto; padding:4px 8px;" onclick="applyLessonStudentMonthlyFee(${sIdx})">적용</button></div><div id="batch-fee-preview-${sIdx}" style="width:100%; font-size:11px; color:#64748b; text-align:right;">${fmtWon(s.monthlyFee || 0)} × ${stuRate}% ÷ ${defCr}회 = 1회 ${fmtWon(batchPreviewUnit)}</div></div>` : '';
     const logLines = isEditing
       ? s.logs.map((l, lIdx) => {
           const isZero = l.deduct <= 0;
           const color = isZero ? '#9ca3af' : (isSameDayAbsStatus(l.status) ? '#dc2626' : '#374151');
           const delManualBtn = l.isManual ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:11px; color:var(--danger); border-color:#fecaca;" onclick="removeManualLessonLog(${sIdx}, ${lIdx})">삭제</button>` : '';
           if (isZero) return `<div style="font-size:12px; color:#9ca3af; padding:4px 0; border-top:1px dashed #e5e7eb;">${esc(l.date.slice(5))} · ${esc(l.status)} (0회)</div>`;
-          return `<div class="pay-edit-row" style="color:${color};"><div class="pay-edit-info">${esc(l.date.slice(5))} · ${esc(l.status)} <b>(${l.deduct}회)</b></div><div class="pay-edit-ctrl"><input type="number" step="500" class="pay-input" value="${l.unitPrice}" onchange="updateLessonLogUnitPrice(${sIdx}, ${lIdx}, this.value)"><b class="pay-edit-amt" style="color:#1e293b; min-width:68px; text-align:right;">= ${fmtWon(l.amount)}</b>${delManualBtn}</div></div>`;
+
+          const logFee = getLessonLogBaseFee(res, s, l);
+          return `<div class="pay-edit-row" style="color:${color};"><div class="pay-edit-info">${esc(l.date.slice(5))} · ${esc(l.status)} <b>(${l.deduct}회)</b> <span style="font-size:11px; color:#64748b;">(1회 ${fmtWon(l.unitPrice)})</span></div><div class="pay-edit-ctrl"><span style="font-size:11px; color:#64748b;">기준</span><input type="number" step="1000" class="pay-input" value="${logFee}" onchange="updateLessonLogBaseFee(${sIdx}, ${lIdx}, this.value)"><b class="pay-edit-amt" style="color:#1e293b; min-width:68px; text-align:right;">= ${fmtWon(l.amount)}</b>${delManualBtn}</div></div>`;
         }).join('') + `<div style="margin-top:6px; text-align:right;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px;" onclick="addManualLessonLog(${sIdx})">+ 수업 추가</button></div>`
 
       : `<div class="stu-meta" style="margin-top:4px; padding-top:4px; border-top:1px dashed #f1f5f9;">${s.logs.filter(l => l.deduct > 0).map(l => (l.status === '시트반영' && l.memo) ? esc(l.memo) : `${esc(l.date.slice(5))}${l.deduct !== 1 ? '(' + l.deduct + ')' : ''}${isSameDayAbsStatus(l.status) ? '(결)' : ''}`).join(', ') || '미차감만 있음'}</div>`;
@@ -7626,7 +7694,8 @@ function renderSettlementResult(res) {
       <div class="stu-top">
         <div style="min-width:0; flex:1;">
           <div class="stu-name" style="font-size:15px;">${esc(s.name)} ${feeMissingWarn} ${res.teacher === '전체 강사' ? '<span class="badge badge-gray">' + esc(s.teacher) + '</span>' : ''}</div>
-          <div class="stu-meta">${s.credits}회 · 단가 ${fmtWon(s.unitPrice)}</div>
+
+          <div class="stu-meta">${stuMetaLine}</div>
         </div>
         <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
           <div style="font-size:15px; font-weight:800; color:#2563eb;">${fmtWon(s.totalAmount)}</div>
@@ -7637,7 +7706,8 @@ function renderSettlementResult(res) {
   }).join('');
 
   if (zeroLessonStudents.length > 0) {
-    html += `<details class="compact-details" style="margin-bottom:10px;"><summary>📋 수업 없음 · 0원 재원생 (${zeroLessonStudents.length}명 — 클릭해서 펼치기)</summary><div style="margin-top:8px;">${zeroLessonStudents.map(({ s, sIdx }) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-bottom:1px dashed #e2e8f0; font-size:13px;"><div><b>${esc(s.name)}</b> <span class="stu-meta">단가 ${fmtWon(s.unitPrice)}</span></div><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px; color:#2563eb;" onclick="addManualLessonLog(${sIdx})">+ 수업 추가</button></div>`).join('')}</div></details>`;
+
+    html += `<details class="compact-details" style="margin-bottom:10px;"><summary>📋 수업 없음 · 0원 재원생 (${zeroStudents.length}명 — 클릭해서 펼치기)</summary><div style="margin-top:8px;">${zeroStudents.map(({ s, sIdx }) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-bottom:1px dashed #e2e8f0; font-size:13px;"><div><b>${esc(s.name)}</b> <span class="stu-meta">기준 ${fmtWon(s.monthlyFee || 0)}(${(Number(s.defaultCredits) > 0) ? round1(s.defaultCredits) : 4}회) · 단가 ${fmtWon(s.unitPrice)}</span></div><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:11px; color:#2563eb;" onclick="addManualLessonLog(${sIdx})">+ 수업 추가</button></div>`).join('')}</div></details>`;
   }
 
   wrap.innerHTML = html;
